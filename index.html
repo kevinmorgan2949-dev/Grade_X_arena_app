@@ -373,6 +373,13 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
 .gxm-kicker{color:#f0ca72;font-size:10px;letter-spacing:2.6px;font-weight:800}
 .gxm-intro h2{font-size:clamp(24px,6vw,36px);line-height:1.1;margin:9px 0 7px;letter-spacing:.5px}
 .gxm-intro p{font-size:12px;line-height:1.6;color:#c1d0ee;max-width:520px}
+.gxm-subject-picker{position:relative;z-index:1;display:grid;gap:7px;max-width:430px;margin-top:16px}
+.gxm-subject-picker label{color:#f0ca72;font-size:10px;font-weight:900;letter-spacing:1.8px}
+.gxm-subject-picker select{width:100%;min-height:44px;padding:11px 13px;border:1px solid #718bb8;border-radius:10px;background:#101f3d;color:#fff;font-size:13px;outline:none}
+.gxm-subject-picker select:focus{border-color:#f1cf78;box-shadow:0 0 0 2px #f1cf7830}
+.gxm-subject-picker select:disabled{opacity:.65}
+.gxm-subject-status{min-height:14px;color:#aabce2;font-size:10px}
+.gxm-subject-status.error{color:#ff9aa5}
 .gxm-start-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:17px}
 .gxm-start{border:1px solid #ffe5a0;border-radius:11px;padding:12px 19px;background:linear-gradient(135deg,#f6d985,#c28a32);color:#17172b;font-weight:900;letter-spacing:.5px;box-shadow:0 5px 18px #d9a83d40}
 .gxm-note{font-size:10px;color:#aabce2}
@@ -415,6 +422,15 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
 @media(max-width:650px){.gxm-game{grid-template-columns:1fr}.gxm-ladder{order:2}.gxm-ladder ol{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.gxm-ladder li{padding:6px 5px}.gxm-ladder li span:last-child{font-size:9px}.gxm-options{grid-template-columns:1fr}.gxm-question-card{min-height:155px}.gxm-controls{align-items:stretch;flex-direction:column}.gxm-confirm{width:100%}.gxm-intro{padding:17px}}
 @media(prefers-reduced-motion:reduce){.gxm-spinner{animation:none}.gxm-option{transition:none}}
 
+
+/* GRADE X ARENA MODES */
+.gxm-mode-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}
+.gxm-mode-card,.gxm-panel{border:1px solid #405985;border-radius:16px;padding:17px;background:linear-gradient(155deg,#192f58,#101a35);color:#f5f7ff;text-align:left}
+.gxm-mode-card{display:flex;flex-direction:column;gap:10px;min-height:190px}
+.gxm-mode-card strong{font-size:19px}.gxm-mode-card small{color:#b9c9e8;line-height:1.5;font-size:12px}.gxm-mode-tag{color:#f0ce7a;font-size:10px;font-weight:900;letter-spacing:1.7px}.gxm-mode-cta{margin-top:auto;color:#f2d17e;font-size:10px;font-weight:900;letter-spacing:1px}
+.gxm-back{border:1px solid #536a9c;border-radius:9px;padding:9px 12px;color:#dce7ff;background:#101d3a;font-size:11px;font-weight:800;margin:0 0 12px}
+.gxm-multi-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.gxm-panel{margin:10px 0}.gxm-panel h3{font-size:13px;letter-spacing:1.3px;color:#f0cf7a;margin-bottom:13px}.gxm-panel label{display:block;color:#aebfe2;font-size:10px;font-weight:800;letter-spacing:1px;margin:12px 0 6px}.gxm-panel select,.gxm-panel input{width:100%;min-height:42px;padding:10px;border:1px solid #526c9f;border-radius:9px;background:#0d1932;color:#fff}.gxm-full{width:100%;margin-top:16px}.gxm-subject-checks{display:grid;gap:8px;max-height:190px;overflow:auto}.gxm-subject-checks label{display:flex;align-items:center;gap:8px;margin:0;padding:8px;border:1px solid #334a75;border-radius:8px;font-size:11px;letter-spacing:0}.gxm-subject-checks input{width:16px;min-height:16px;accent-color:#a985ff}.gxm-lobby-head,.gxm-lobby-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.gxm-lobby-head h2{font-size:23px}.gxm-lobby-head h2 span{color:#f1cf78;letter-spacing:3px}.gxm-player-list{display:grid;gap:8px;margin:12px 0}.gxm-player-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px;border:1px solid #334a75;border-radius:9px;background:#101d38;font-size:12px}.gxm-player-row small{color:#aebfe2}.gxm-lobby-actions{justify-content:flex-start;margin-top:15px}.gxm-lobby-actions button{min-width:130px}.gxm-option:disabled{cursor:default}.gxm-answer-wait{color:#f1cf78}
+@media(max-width:650px){.gxm-mode-grid,.gxm-multi-grid{grid-template-columns:1fr}.gxm-mode-card{min-height:150px}.gxm-lobby-head{align-items:flex-start}}
 </style>
 </head>
 
@@ -579,51 +595,67 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
     <section id="viewArena" class="ig-view" hidden>
       <div class="ig-page-container gxm-shell">
         <div class="gxm-heading">
-          <div class="gxm-brand">
-            <div class="gxm-mark">X</div>
-            <div><strong>GRADE X</strong><small>THE MILLIONAIRE CHALLENGE</small></div>
-          </div>
+          <div class="gxm-brand"><div class="gxm-mark">X</div><div><strong>GRADE X</strong><small>THE MILLIONAIRE CHALLENGE</small></div></div>
           <button type="button" class="gxm-exit" id="gxmExit">Exit Arena</button>
         </div>
 
-        <div class="gxm-intro" id="gxmIntro">
-          <div class="gxm-kicker">15 QUESTIONS · ONE GRAND CHALLENGE</div>
-          <h2>ARE YOU READY<br>TO GO ALL THE WAY?</h2>
-          <p>Take on fifteen questions, climb the prize ladder and protect your progress at the safe checkpoints. Every answer matters.</p>
-          <div class="gxm-start-row">
-            <button type="button" class="gxm-start" id="startQuiz">START CHALLENGE</button>
-            <span class="gxm-note">Powered by GRADE BOT AI</span>
+        <div id="gxmHome">
+          <div class="gxm-intro">
+            <div class="gxm-kicker">GRADE X ARENA</div>
+            <h2>CHALLENGE YOUR KNOWLEDGE.</h2>
+            <p>Play on your own or compete with other students. Choose a mode to continue.</p>
+          </div>
+          <div class="gxm-mode-grid">
+            <button type="button" class="gxm-mode-card" id="gxmChooseSolo"><span class="gxm-mode-tag">01 / SOLO</span><strong>Solo Practice</strong><small>Train with AI-generated questions and climb the 15-question ladder.</small><span class="gxm-mode-cta">START PRACTISING →</span></button>
+            <button type="button" class="gxm-mode-card" id="gxmChooseMulti"><span class="gxm-mode-tag">02 / LIVE</span><strong>Multiplayer Arena</strong><small>Create a room or join a match with a room code.</small><span class="gxm-mode-cta">ENTER ARENA →</span></button>
+          </div>
+        </div>
+
+        <div id="gxmSoloSetup" hidden>
+          <button type="button" class="gxm-back" id="gxmBackHome">← Arena modes</button>
+          <div class="gxm-intro"><div class="gxm-kicker">SOLO PRACTICE · 15 QUESTIONS</div><h2>YOUR CHALLENGE STARTS HERE.</h2><p>Choose a subject and test what you know. Safe checkpoints are at questions 5, 10 and 15.</p>
+            <div class="gxm-subject-picker"><label for="gxmSubjectSelect">CHOOSE YOUR SUBJECT</label><select id="gxmSubjectSelect" aria-describedby="gxmSubjectStatus" disabled><option value="">Loading subjects...</option></select><p id="gxmSubjectStatus" class="gxm-subject-status" role="status" aria-live="polite">Loading available subjects...</p></div>
+            <div class="gxm-start-row"><button type="button" class="gxm-start" id="startQuiz">START PRACTICE</button><span class="gxm-note">Powered by GRADE BOT AI</span></div>
           </div>
         </div>
 
         <div id="quizArea" hidden>
-          <div class="gxm-statusbar">
-            <span class="gxm-pill" id="quizProgress">QUESTION 01 / 15</span>
-            <span class="gxm-prize-now" id="gxmPrizeNow">LEVEL 01</span>
-          </div>
-          <div class="gxm-game">
-            <div class="gxm-main">
-              <div class="gxm-question-card">
-                <div class="gxm-q-label">YOUR QUESTION</div>
-                <h3 class="gxm-question" id="quizQuestion">Your question will appear here.</h3>
-              </div>
-              <div class="gxm-options" id="quizOptions"></div>
-              <div class="gxm-controls">
-                <div class="gxm-lifelines">
-                  <button type="button" class="gxm-life" id="gxm5050" disabled>50:50</button>
-                  <button type="button" class="gxm-life" id="gxmAudience" disabled>ASK AUDIENCE</button>
-                  <button type="button" class="gxm-life" id="gxmBot" disabled>ASK GRADE BOT</button>
-                </div>
-                <button type="button" class="gxm-confirm" id="nextQuestion" hidden>LOCK ANSWER</button>
-              </div>
-              <p class="gxm-feedback" id="quizFeedback" role="status" aria-live="polite"></p>
+          <div class="gxm-statusbar"><span class="gxm-pill" id="quizProgress">QUESTION 01 / 15</span><span class="gxm-prize-now" id="gxmPrizeNow">LEVEL 01</span></div>
+          <div class="gxm-game"><div class="gxm-main">
+            <div class="gxm-question-card"><div class="gxm-q-label">YOUR QUESTION</div><h3 class="gxm-question" id="quizQuestion">Your question will appear here.</h3></div>
+            <div class="gxm-options" id="quizOptions"></div>
+            <div class="gxm-controls"><div class="gxm-lifelines"></div><button type="button" class="gxm-confirm" id="nextQuestion" hidden>LOCK ANSWER</button></div>
+            <p class="gxm-feedback" id="quizFeedback" role="status" aria-live="polite"></p>
+          </div><aside class="gxm-ladder"><h3>THE PRIZE LADDER</h3><ol id="gxmPrizeLadder"></ol><p class="gxm-ladder-foot">SAFE CHECKPOINTS<br>Questions 5 · 10 · 15</p></aside></div>
+        </div>
+
+        <div id="gxmMultiSetup" hidden>
+          <button type="button" class="gxm-back" id="gxmMultiBack">← Arena modes</button>
+          <div class="gxm-intro"><div class="gxm-kicker">MULTIPLAYER ARENA</div><h2>PLAY TOGETHER. RISE TOGETHER.</h2><p>Create a room and invite friends, or join an existing room with its six-character code.</p></div>
+          <div class="gxm-multi-grid">
+            <div class="gxm-panel"><h3>CREATE A ROOM</h3>
+              <label>SUBJECTS</label><div id="gxmMultiSubjects" class="gxm-subject-checks"><span>Loading subjects...</span></div>
+              <label for="gxmDifficulty">DIFFICULTY</label><select id="gxmDifficulty"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option><option value="expert">Expert</option></select>
+              <label for="gxmQuestionTime">QUESTION TIMER</label><select id="gxmQuestionTime"><option value="15">15 seconds</option><option value="30" selected>30 seconds</option><option value="45">45 seconds</option><option value="60">60 seconds</option></select>
+              <label for="gxmMaxPlayers">MAX PLAYERS</label><select id="gxmMaxPlayers"><option value="2">2 players</option><option value="4">4 players</option><option value="10" selected>10 players</option><option value="20">20 players</option><option value="50">50 players</option></select>
+              <button type="button" class="gxm-start gxm-full" id="gxmCreateRoom">CREATE ROOM</button>
             </div>
-            <aside class="gxm-ladder">
-              <h3>THE PRIZE LADDER</h3>
-              <ol id="gxmPrizeLadder"></ol>
-              <p class="gxm-ladder-foot">SAFE CHECKPOINTS<br>Questions 5 · 10 · 15</p>
-            </aside>
+            <div class="gxm-panel"><h3>JOIN A ROOM</h3><label for="gxmRoomCode">ROOM CODE</label><input id="gxmRoomCode" maxlength="6" autocomplete="off" placeholder="ENTER 6-CHARACTER CODE"><button type="button" class="gxm-start gxm-full" id="gxmJoinRoom">JOIN ROOM</button></div>
+          </div><p class="gxm-feedback" id="gxmMultiStatus" role="status" aria-live="polite"></p>
+        </div>
+
+        <div id="gxmLobby" hidden>
+          <div class="gxm-panel"><div class="gxm-lobby-head"><div><div class="gxm-kicker">MATCH LOBBY</div><h2>ROOM <span id="gxmLobbyCode">------</span></h2></div><button type="button" class="gxm-back" id="gxmLeaveRoom">LEAVE ROOM</button></div>
+            <p id="gxmLobbyStatus" class="gxm-feedback">Waiting for players...</p><div id="gxmPlayerList" class="gxm-player-list"></div>
+            <div class="gxm-lobby-actions"><button type="button" class="gxm-start" id="gxmReady">I'M READY</button><button type="button" class="gxm-start" id="gxmStartMatch" hidden>START MATCH</button></div>
+            <p class="gxm-note">The host can start when at least two human players have joined and everyone is ready.</p>
           </div>
+        </div>
+
+        <div id="gxmMultiGame" hidden>
+          <div class="gxm-statusbar"><span class="gxm-pill" id="gxmRound">ROUND 01 / 15</span><span class="gxm-prize-now" id="gxmTimer">30s</span></div>
+          <div class="gxm-panel"><div class="gxm-lobby-head"><h3 id="gxmMultiQuestion">Waiting for question...</h3><span class="gxm-pill" id="gxmAnswerCount">0 ANSWERED</span></div><div id="gxmMultiOptions" class="gxm-options"></div><p id="gxmMultiFeedback" class="gxm-feedback" role="status" aria-live="polite"></p></div>
+          <div class="gxm-panel"><h3>LIVE SCOREBOARD</h3><div id="gxmScoreboard" class="gxm-player-list"></div></div>
         </div>
       </div>
     </section>

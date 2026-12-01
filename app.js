@@ -1118,184 +1118,160 @@ if (chatForm && chatInput && chatMessages) {
 }
 
 // ============================================
-// 14. GRADE X — MILLIONAIRE MODE
+// 14. GRADE X ARENA — SOLO + MULTIPLAYER
 // ============================================
+(function initGXArena() {
+    const $ = getElement;
+    const ids = ["gxmHome", "gxmSoloSetup", "gxmMultiSetup", "gxmLobby", "gxmMultiGame", "quizArea"];
+    const panels = Object.fromEntries(ids.map(id => [id, $(id)]));
+    const subjectSelect = $("gxmSubjectSelect");
+    const subjectStatus = $("gxmSubjectStatus");
+    const soloStart = $("startQuiz");
+    const quizQuestion = $("quizQuestion");
+    const quizOptions = $("quizOptions");
+    const quizFeedback = $("quizFeedback");
+    const nextQuestion = $("nextQuestion");
+    const prizeLadder = $("gxmPrizeLadder");
+    const levels = ["LEVEL 01","LEVEL 02","LEVEL 03","LEVEL 04","SAFE 05","LEVEL 06","LEVEL 07","LEVEL 08","LEVEL 09","SAFE 10","LEVEL 11","LEVEL 12","LEVEL 13","LEVEL 14","GRAND 15"];
+    let subjects = [], subjectsLoaded = false, subjectLoadPromise = null;
+    let solo = { number: 0, subjectId: null, question: null, selected: null, busy: false, finished: false };
+    let room = null, roomPlayer = null, roomChannel = null, matchChannel = null, activeRoomQuestion = null, matchTimer = null, matchDeadline = null, hasAnswered = false;
+    let multiSubjectsLoaded = false;
 
-(function initGXMillionaire() {
-    const startButton = getElement("startQuiz");
-    const quizArea = getElement("quizArea");
-    const intro = getElement("gxmIntro");
-    const questionText = getElement("quizQuestion");
-    const optionsBox = getElement("quizOptions");
-    const progress = getElement("quizProgress");
-    const feedback = getElement("quizFeedback");
-    const nextButton = getElement("nextQuestion");
-    const ladder = getElement("gxmPrizeLadder");
-    const prizeNow = getElement("gxmPrizeNow");
-    const exitButton = getElement("gxmExit");
+    function showPanel(id) { ids.forEach(key => { if (panels[key]) panels[key].hidden = key !== id; }); }
+    function status(el, msg, error=false) { if (!el) return; el.textContent = msg || ""; el.style.color = error ? "#ff9aa5" : ""; }
+    function callError(error) { return error?.message || error?.details || "Something went wrong. Please try again."; }
+    function escape(value) { return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
-    if (!startButton || !quizArea || !optionsBox || !questionText) return;
+    async function loadSubjects(force=false) {
+        if (subjectsLoaded && !force) return subjects;
+        if (subjectLoadPromise) return subjectLoadPromise;
+        subjectLoadPromise = (async () => {
+            if (subjectSelect) { subjectSelect.disabled = true; subjectSelect.innerHTML = '<option value="">Loading subjects...</option>'; }
+            try {
+                const {data,error} = await db.from("gx_arena_subjects").select("*");
+                if (error) throw error;
+                subjects = (Array.isArray(data) ? data : []).filter(x => x && x.id && x.is_active !== false && x.active !== false)
+                    .map(x => ({id:String(x.id), name:String(x.subject_name || x.name || x.title || "").trim()})).filter(x => x.name).sort((a,b)=>a.name.localeCompare(b.name));
+                if (!subjects.length) throw new Error("No active Arena subjects were found.");
+                if (subjectSelect) {
+                    subjectSelect.innerHTML = '<option value="">Choose a subject</option>';
+                    subjects.forEach(x => { const o=document.createElement("option"); o.value=x.id; o.textContent=x.name; subjectSelect.appendChild(o); });
+                    subjectSelect.disabled = false;
+                }
+                status(subjectStatus, subjects.length + " subjects available.");
+                subjectsLoaded = true;
+                renderMultiSubjects();
+                return subjects;
+            } catch(e) { status(subjectStatus, callError(e), true); throw e; }
+            finally { if(subjectSelect) subjectSelect.disabled = false; subjectLoadPromise = null; }
+        })();
+        return subjectLoadPromise;
+    }
 
-    const MATH_SUBJECT_ID = "c317036d-3d79-4d5c-a7f2-49dd0f100d0f";
-    const totalQuestions = 15;
-    const levels = [
-        "LEVEL 01", "LEVEL 02", "LEVEL 03", "LEVEL 04", "SAFE 05",
-        "LEVEL 06", "LEVEL 07", "LEVEL 08", "LEVEL 09", "SAFE 10",
-        "LEVEL 11", "LEVEL 12", "LEVEL 13", "LEVEL 14", "GRAND 15"
-    ];
-
-    let questionNumber = 0;
-    let selectedOption = null;
-    let currentQuestionId = null;
-    let loading = false;
+    function renderMultiSubjects() {
+        const box=$("gxmMultiSubjects"); if(!box || !subjects.length) return;
+        box.innerHTML="";
+        subjects.forEach(s=>{ const label=document.createElement("label"); const input=document.createElement("input"); input.type="checkbox"; input.value=s.id; input.checked=true; label.append(input,document.createTextNode(s.name)); box.appendChild(label); });
+        multiSubjectsLoaded=true;
+    }
 
     function renderLadder() {
-        if (!ladder) return;
-        ladder.innerHTML = "";
-        levels.forEach(function (label, index) {
-            const li = document.createElement("li");
-            if (index === 4 || index === 9 || index === 14) li.classList.add("safe");
-            if (index < questionNumber) li.classList.add("passed");
-            if (index === questionNumber) li.classList.add("current");
-            const number = document.createElement("span");
-            number.textContent = String(index + 1).padStart(2, "0");
-            const name = document.createElement("span");
-            name.textContent = label;
-            li.append(number, name);
-            ladder.appendChild(li);
-        });
-        if (prizeNow) prizeNow.textContent = "LEVEL " + String(Math.min(questionNumber + 1, 15)).padStart(2, "0");
+        if(!prizeLadder) return;
+        prizeLadder.innerHTML="";
+        levels.forEach((label,i)=>{ const li=document.createElement("li"); if([4,9,14].includes(i))li.classList.add("safe"); if(i<solo.number)li.classList.add("passed"); if(i===solo.number && !solo.finished)li.classList.add("current"); const n=document.createElement("span");n.textContent=String(i+1).padStart(2,"0");const t=document.createElement("span");t.textContent=label;li.append(n,t);prizeLadder.appendChild(li); });
+        const prize=$("gxmPrizeNow"); if(prize) prize.textContent=solo.finished?"COMPLETED":"LEVEL "+String(Math.min(solo.number+1,15)).padStart(2,"0");
     }
 
-    function showLoading(message) {
-        optionsBox.innerHTML = '<div class="gxm-loading"><span class="gxm-spinner"></span><span></span></div>';
-        const text = optionsBox.querySelector(".gxm-loading span:last-child");
-        if (text) text.textContent = message || "GRADE BOT is preparing your question...";
-        nextButton.hidden = true;
+    function showSoloQuestion(q) {
+        const text=q?.question_text || q?.question || q?.text;
+        if(!text || !Array.isArray(q.options) || q.options.length!==4 || !q.id) throw new Error("GRADE BOT returned an incomplete question.");
+        solo.question=q; solo.selected=null;
+        quizQuestion.textContent=text;
+        $("quizProgress").textContent="QUESTION "+String(solo.number+1).padStart(2,"0")+" / 15";
+        status(quizFeedback,"Choose an answer, then lock it in.");
+        quizOptions.innerHTML="";
+        q.options.forEach((value,i)=>{ const b=document.createElement("button");b.type="button";b.className="gxm-option";const letter=document.createElement("span");letter.className="gxm-letter";letter.textContent="ABCD"[i];const label=document.createElement("span");label.textContent=String(value);b.append(letter,label);b.addEventListener("click",()=>{if(solo.busy)return;solo.selected=i;quizOptions.querySelectorAll("button").forEach(x=>x.classList.remove("selected"));b.classList.add("selected");status(quizFeedback,"Option "+"ABCD"[i]+" selected.");nextQuestion.hidden=false;});quizOptions.appendChild(b);});
+        nextQuestion.textContent="LOCK ANSWER";nextQuestion.hidden=true;nextQuestion.disabled=false;renderLadder();
     }
 
-    function showQuestion(question) {
-        const text = question.question_text || question.question || question.text;
-        const options = Array.isArray(question.options) ? question.options : [];
-        if (!text || options.length !== 4) {
-            throw new Error("GRADE BOT returned an incomplete question. Please try again.");
-        }
-
-        currentQuestionId = question.id || question.question_id || null;
-        selectedOption = null;
-        questionText.textContent = text;
-        progress.textContent = "QUESTION " + String(questionNumber + 1).padStart(2, "0") + " / 15";
-        feedback.textContent = "Choose the answer you believe is correct.";
-        optionsBox.innerHTML = "";
-
-        options.forEach(function (option, index) {
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = "gxm-option";
-            const letter = document.createElement("span");
-            letter.className = "gxm-letter";
-            letter.textContent = ["A", "B", "C", "D"][index];
-            const answer = document.createElement("span");
-            answer.textContent = String(option);
-            button.append(letter, answer);
-            button.addEventListener("click", function () {
-                selectedOption = index;
-                optionsBox.querySelectorAll(".gxm-option").forEach(function (item) {
-                    item.classList.remove("selected");
-                });
-                button.classList.add("selected");
-                feedback.textContent = "Option " + ["A", "B", "C", "D"][index] + " selected.";
-                nextButton.hidden = false;
-            });
-            optionsBox.appendChild(button);
-        });
-
-        nextButton.textContent = "LOCK ANSWER";
-        nextButton.hidden = true;
-        renderLadder();
-    }
-
-    async function generateQuestion() {
-        if (loading) return;
-        loading = true;
-        startButton.disabled = true;
-        nextButton.disabled = true;
-        showLoading("GRADE BOT is setting your question...");
-        feedback.textContent = "";
-
+    async function generateSoloQuestion() {
+        if(solo.busy)return; solo.busy=true; soloStart.disabled=true; nextQuestion.disabled=true;
+        quizOptions.innerHTML='<div class="gxm-loading"><span class="gxm-spinner"></span><span>GRADE BOT is preparing your question...</span></div>'; status(quizFeedback,"");
         try {
-            if (!currentUser) throw new Error("Please sign in before starting Millionaire Mode.");
-
-            const { data, error } = await db.functions.invoke("gx-arena", {
-                body: {
-                    action: "generate_question",
-                    subject_id: MATH_SUBJECT_ID,
-                    difficulty: questionNumber < 5 ? "easy" : questionNumber < 10 ? "normal" : "hard",
-                    education_level: "ND",
-                    exam_source: "general"
-                }
-            });
-
-            if (error) throw error;
-            if (!data || data.success === false) {
-                throw new Error((data && data.error) || "GRADE BOT could not generate a question.");
-            }
-
-            const question = data.question || data;
-            showQuestion(question);
-        } catch (error) {
-            console.error("Millionaire question error:", error);
-            optionsBox.innerHTML = "";
-            questionText.textContent = "We couldn't load this question.";
-            feedback.textContent = error.message || "Please check your connection and try again.";
-            const retry = document.createElement("button");
-            retry.type = "button";
-            retry.className = "gxm-confirm";
-            retry.textContent = "TRY AGAIN";
-            retry.addEventListener("click", generateQuestion);
-            optionsBox.appendChild(retry);
-        } finally {
-            loading = false;
-            startButton.disabled = false;
-            nextButton.disabled = false;
-        }
+            if(!currentUser)throw new Error("Please sign in before starting practice.");
+            const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"generate_question",subject_id:solo.subjectId,difficulty:solo.number<5?"easy":solo.number<10?"normal":"hard",education_level:"ND",exam_source:"general"}});
+            if(error)throw error; if(!data || data.success===false)throw new Error(data?.error || "Question generation failed.");
+            showSoloQuestion(data.question || data);
+        } catch(e) { quizOptions.innerHTML="";quizQuestion.textContent="We couldn't load this question.";status(quizFeedback,callError(e),true);const retry=document.createElement("button");retry.type="button";retry.className="gxm-confirm";retry.textContent="TRY AGAIN";retry.onclick=generateSoloQuestion;quizOptions.appendChild(retry); }
+        finally {solo.busy=false;soloStart.disabled=false;nextQuestion.disabled=false;}
     }
 
-    startButton.addEventListener("click", function () {
-        questionNumber = 0;
-        intro.hidden = true;
-        quizArea.hidden = false;
-        renderLadder();
-        generateQuestion();
-    });
-
-    nextButton.addEventListener("click", function () {
-        if (selectedOption === null || loading) return;
-
-        // The correct answer must remain server-side. The secure submit_answer
-        // action is being added before answer locking/scoring is enabled.
-        feedback.textContent = "Your choice is selected. Secure answer marking is the next connection.";
-        nextButton.hidden = true;
-        optionsBox.querySelectorAll(".gxm-option").forEach(function (button) {
-            button.disabled = true;
-        });
-    });
-
-    if (exitButton) {
-        exitButton.addEventListener("click", function () {
-            quizArea.hidden = true;
-            intro.hidden = false;
-            questionNumber = 0;
-            selectedOption = null;
-            currentQuestionId = null;
-            questionText.textContent = "Your question will appear here.";
-            optionsBox.innerHTML = "";
-            feedback.textContent = "";
-            renderLadder();
-        });
+    async function submitSoloAnswer() {
+        if(solo.selected===null || solo.busy || !solo.question)return;
+        solo.busy=true;nextQuestion.disabled=true;quizOptions.querySelectorAll("button").forEach(b=>b.disabled=true);status(quizFeedback,"Checking your answer securely...");
+        try {
+            const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"submit_solo_answer",question_id:solo.question.id,selected_option:"ABCD"[solo.selected]}});
+            if(error)throw error;if(!data || data.success===false)throw new Error(data?.error || "Your answer could not be checked.");
+            const correct=!!data.correct;const correctIndex=Number(data.answer_index);
+            quizOptions.querySelectorAll(".gxm-option").forEach((b,i)=>{if(i===correctIndex)b.classList.add("correct");if(i===solo.selected && !correct)b.classList.add("wrong");});
+            status(quizFeedback,(correct?"Correct!":"Not quite.")+" "+(data.explanation || ""));
+            solo.number++;renderLadder();
+            if(solo.number>=15){solo.finished=true;renderLadder();nextQuestion.textContent="FINISH";nextQuestion.hidden=false;nextQuestion.onclick=()=>{resetSolo();showPanel("gxmHome");};}
+            else {nextQuestion.textContent="NEXT QUESTION";nextQuestion.hidden=false;nextQuestion.onclick=generateSoloQuestion;}
+        } catch(e) {status(quizFeedback,callError(e),true);nextQuestion.textContent="RETRY ANSWER";nextQuestion.hidden=false;}
+        finally {solo.busy=false;nextQuestion.disabled=false;}
     }
+    function resetSolo(){solo={number:0,subjectId:null,question:null,selected:null,busy:false,finished:false};quizOptions.innerHTML="";quizQuestion.textContent="Your question will appear here.";status(quizFeedback,"");nextQuestion.onclick=submitSoloAnswer;renderLadder();}
 
-    renderLadder();
+    function selectedSubjectIds(){return Array.from($("gxmMultiSubjects")?.querySelectorAll('input[type="checkbox"]:checked')||[]).map(x=>x.value);}
+    async function createRoom(){
+        status($("gxmMultiStatus"),"");
+        try{if(!currentUser)throw new Error("Sign in before creating a room.");const subject_ids=selectedSubjectIds();if(!subject_ids.length)throw new Error("Select at least one subject.");
+            const {data,error}=await db.rpc("gx_arena_create_room",{p_difficulty:$("gxmDifficulty").value,p_match_type:"practice",p_question_time_seconds:Number($("gxmQuestionTime").value),p_max_players:Number($("gxmMaxPlayers").value),p_subject_ids:subject_ids});
+            if(error)throw error;if(!data?.success)throw new Error(data?.message||"Room creation failed.");await enterRoom(data.room_id,data.room_code);
+        }catch(e){status($("gxmMultiStatus"),callError(e),true);}
+    }
+    async function joinRoom(){status($("gxmMultiStatus"),"");try{if(!currentUser)throw new Error("Sign in before joining a room.");const code=$("gxmRoomCode").value.trim().toUpperCase();if(!/^[A-Z0-9]{6}$/.test(code))throw new Error("Enter a valid six-character room code.");const {data,error}=await db.rpc("gx_arena_join_room",{p_room_code:code});if(error)throw error;if(!data?.success)throw new Error(data?.message||"Could not join room.");await enterRoom(data.room_id,data.room_code||code);}catch(e){status($("gxmMultiStatus"),callError(e),true);}}
+
+    async function refreshLobby(){if(!room)return;const {data:players,error}=await db.from("gx_arena_room_players").select("id,user_id,participant_type,status,is_ready,score").eq("room_id",room.id).order("joined_at");if(error){status($("gxmLobbyStatus"),callError(error),true);return;}const humans=(players||[]).filter(p=>p.participant_type==="human" && p.status!=="left");const host=room.host_id===currentUser?.id;const mine=humans.find(p=>p.user_id===currentUser?.id);roomPlayer=mine||roomPlayer;
+        $("gxmPlayerList").innerHTML=humans.map((p,i)=>'<div class="gxm-player-row"><span>'+escape(p.user_id===currentUser?.id?"You":"Player "+(i+1))+(p.user_id===room.host_id?' · HOST':'')+'</span><small>'+(p.is_ready?'READY':'NOT READY')+'</small></div>').join("")||'<p class="gxm-note">No players have joined yet.</p>';
+        status($("gxmLobbyStatus"),humans.length+" player(s) in room · "+humans.filter(p=>p.is_ready).length+" ready");$("gxmReady").textContent=mine?.is_ready?"CANCEL READY":"I'M READY";$("gxmStartMatch").hidden=!host;
+    }
+    async function enterRoom(roomId,code){
+        if(roomChannel){await db.removeChannel(roomChannel);roomChannel=null;}room={id:roomId,code,host_id:null};
+        const {data:r,error}=await db.from("gx_arena_rooms").select("id,room_code,host_id,status,question_count,question_time_seconds,current_round").eq("id",roomId).single();if(error)throw error;room={...r};
+        $("gxmLobbyCode").textContent=code;showPanel("gxmLobby");await refreshLobby();
+        roomChannel=db.channel("gx-arena-room-"+roomId).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_players",filter:"room_id=eq."+roomId},refreshLobby).on("postgres_changes",{event:"UPDATE",schema:"public",table:"gx_arena_rooms",filter:"id=eq."+roomId},payload=>{room={...room,...payload.new};if(room.status==="in_progress")startMultiplayerGame();}).subscribe();
+        if(room.status==="in_progress")startMultiplayerGame();
+    }
+    async function toggleReady(){try{const {data:mine,error:findErr}=await db.from("gx_arena_room_players").select("is_ready").eq("room_id",room.id).eq("user_id",currentUser.id).single();if(findErr)throw findErr;const {data,error}=await db.rpc("gx_arena_set_ready",{p_room_id:room.id,p_is_ready:!mine.is_ready});if(error)throw error;if(!data?.success)throw new Error(data?.message||"Could not update ready status.");await refreshLobby();}catch(e){status($("gxmLobbyStatus"),callError(e),true);}}
+    async function startMatch(){try{const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"start_match",room_id:room.id}});if(error)throw error;if(!data?.success)throw new Error(data?.error||"Could not start match.");room.status="in_progress";await startMultiplayerGame();}catch(e){status($("gxmLobbyStatus"),callError(e),true);}}
+
+    async function startMultiplayerGame(){if(!room || $("gxmMultiGame").hidden===false)return;showPanel("gxmMultiGame");if(roomChannel){await db.removeChannel(roomChannel);roomChannel=null;}
+        matchChannel=db.channel("gx-arena-live-"+room.id).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_questions",filter:"room_id=eq."+room.id},loadCurrentRound).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_answers",filter:"room_id=eq."+room.id},refreshMatchState).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_players",filter:"room_id=eq."+room.id},refreshScoreboard).subscribe();
+        await loadCurrentRound();await refreshScoreboard();
+    }
+    async function loadCurrentRound(){if(!room)return;const {data,error}=await db.from("gx_arena_room_questions").select("id,room_id,question_id,round_number,status,opened_at,closes_at").eq("room_id",room.id).order("round_number",{ascending:false}).limit(1).maybeSingle();if(error||!data)return;activeRoomQuestion=data;hasAnswered=false;
+        const {data:q,error:qe}=await db.from("gx_arena_questions").select("id,question_text,options").eq("id",data.question_id).single();if(qe||!q)return;
+        $("gxmRound").textContent="ROUND "+String(data.round_number).padStart(2,"0")+" / 15";$("gxmMultiQuestion").textContent=q.question_text;const box=$("gxmMultiOptions");box.innerHTML="";
+        (q.options||[]).forEach((option,i)=>{const b=document.createElement("button");b.type="button";b.className="gxm-option";const l=document.createElement("span");l.className="gxm-letter";l.textContent="ABCD"[i];const t=document.createElement("span");t.textContent=option;b.append(l,t);b.addEventListener("click",()=>submitMultiplayerAnswer("ABCD"[i],b));box.appendChild(b);});status($("gxmMultiFeedback"),"Choose one answer before the timer ends.");
+        matchDeadline=data.closes_at?new Date(data.closes_at).getTime():Date.now()+Number(room.question_time_seconds||30)*1000;runTimer();await refreshMatchState();
+    }
+    function runTimer(){if(matchTimer)clearInterval(matchTimer);const tick=()=>{const left=Math.max(0,Math.ceil((matchDeadline-Date.now())/1000));$("gxmTimer").textContent=left+"s";if(left<=0){clearInterval(matchTimer);if(!hasAnswered)status($("gxmMultiFeedback"),"Time is up. Waiting for the round to close.");}};tick();matchTimer=setInterval(tick,500);}
+    async function submitMultiplayerAnswer(letter,button){if(hasAnswered||!activeRoomQuestion)return;hasAnswered=true;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);button.classList.add("selected");status($("gxmMultiFeedback"),"Answer locked. Waiting for the other players...");try{const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"submit_answer",room_id:room.id,room_question_id:activeRoomQuestion.id,selected_option:letter}});if(error)throw error;if(data?.success===false)throw new Error(data.error||"Answer could not be submitted.");}catch(e){hasAnswered=false;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=false);status($("gxmMultiFeedback"),callError(e),true);}}
+    async function refreshMatchState(){if(!activeRoomQuestion)return;const [{data:answers},{data:players}]=await Promise.all([db.from("gx_arena_answers").select("id,user_id").eq("room_question_id",activeRoomQuestion.id),db.from("gx_arena_room_players").select("id,user_id,status,score,correct_answers").eq("room_id",room.id).eq("participant_type","human")]);const count=(answers||[]).length;const active=(players||[]).filter(p=>p.status==="active").length;$("gxmAnswerCount").textContent=count+" / "+active+" ANSWERED";await refreshScoreboard();if(active>0&&count>=active)status($("gxmMultiFeedback"),"Everyone has answered. Waiting for the host to advance the round.");}
+    async function refreshScoreboard(){if(!room)return;const {data,error}=await db.from("gx_arena_room_players").select("user_id,status,score,correct_answers").eq("room_id",room.id).eq("participant_type","human").order("score",{ascending:false});if(error)return;$("gxmScoreboard").innerHTML=(data||[]).map((p,i)=>'<div class="gxm-player-row"><span>#'+(i+1)+' '+escape(p.user_id===currentUser?.id?'You':'Player')+'</span><small>'+Number(p.score||0)+' pts · '+Number(p.correct_answers||0)+' correct</small></div>').join("");}
+    async function leaveRoom(){if(roomChannel)await db.removeChannel(roomChannel);if(matchChannel)await db.removeChannel(matchChannel);roomChannel=matchChannel=null;if(matchTimer)clearInterval(matchTimer);room=null;activeRoomQuestion=null;showPanel("gxmHome");}
+
+    $("gxmChooseSolo")?.addEventListener("click",async()=>{showPanel("gxmSoloSetup");try{await loadSubjects();}catch(_){}});
+    $("gxmChooseMulti")?.addEventListener("click",async()=>{showPanel("gxmMultiSetup");try{await loadSubjects();}catch(e){status($("gxmMultiStatus"),callError(e),true);}});
+    $("gxmBackHome")?.addEventListener("click",()=>showPanel("gxmHome"));$("gxmMultiBack")?.addEventListener("click",()=>showPanel("gxmHome"));
+    soloStart?.addEventListener("click",async()=>{try{await loadSubjects();solo.subjectId=subjectSelect.value;if(!solo.subjectId)throw new Error("Choose a subject first.");solo.number=0;solo.finished=false;showPanel("quizArea");renderLadder();nextQuestion.onclick=submitSoloAnswer;await generateSoloQuestion();}catch(e){status(subjectStatus,callError(e),true);}});
+    $("gxmCreateRoom")?.addEventListener("click",createRoom);$("gxmJoinRoom")?.addEventListener("click",joinRoom);$("gxmReady")?.addEventListener("click",toggleReady);$("gxmStartMatch")?.addEventListener("click",startMatch);$("gxmLeaveRoom")?.addEventListener("click",leaveRoom);
+    $("gxmExit")?.addEventListener("click",()=>{if(room)leaveRoom();else{resetSolo();showPanel("gxmHome");}});
+    $("gxmRoomCode")?.addEventListener("input",e=>{e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);});
+    resetSolo();showPanel("gxmHome");
 })();
 
 // ============================================
