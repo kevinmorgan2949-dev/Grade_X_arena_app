@@ -1186,41 +1186,150 @@ if (chatForm && chatInput && chatMessages) {
     function showSoloQuestion(q) {
         const text=q?.question_text || q?.question || q?.text;
         if(!text || !Array.isArray(q.options) || q.options.length!==4 || !q.id) throw new Error("GRADE BOT returned an incomplete question.");
-        solo.question=q; solo.selected=null;
+
+        // Every newly loaded question must restore the answer-submit handler.
+        // Without this, Question 2 keeps the previous NEXT QUESTION handler
+        // and tapping LOCK ANSWER generates another question instead.
+        nextQuestion.onclick=submitSoloAnswer;
+        nextQuestion.textContent="LOCK ANSWER";
+        nextQuestion.hidden=true;
+        nextQuestion.disabled=true;
+
+        solo.question=q;
+        solo.selected=null;
         quizQuestion.textContent=text;
         $("quizProgress").textContent="QUESTION "+String(solo.number+1).padStart(2,"0")+" / 15";
         status(quizFeedback,"Choose an answer, then lock it in.");
         quizOptions.innerHTML="";
-        q.options.forEach((value,i)=>{ const b=document.createElement("button");b.type="button";b.className="gxm-option";const letter=document.createElement("span");letter.className="gxm-letter";letter.textContent="ABCD"[i];const label=document.createElement("span");label.textContent=String(value);b.append(letter,label);b.addEventListener("click",()=>{if(solo.busy)return;solo.selected=i;quizOptions.querySelectorAll("button").forEach(x=>x.classList.remove("selected"));b.classList.add("selected");status(quizFeedback,"Option "+"ABCD"[i]+" selected.");nextQuestion.hidden=false;});quizOptions.appendChild(b);});
-        nextQuestion.textContent="LOCK ANSWER";nextQuestion.hidden=true;nextQuestion.disabled=false;renderLadder();
+
+        q.options.forEach((value,i)=>{
+            const b=document.createElement("button");
+            b.type="button";
+            b.className="gxm-option";
+            const letter=document.createElement("span");
+            letter.className="gxm-letter";
+            letter.textContent="ABCD"[i];
+            const label=document.createElement("span");
+            label.textContent=String(value);
+            b.append(letter,label);
+            b.addEventListener("click",()=>{
+                if(solo.busy || solo.selected!==null)return;
+                solo.selected=i;
+                quizOptions.querySelectorAll("button").forEach(x=>x.classList.remove("selected"));
+                b.classList.add("selected");
+                status(quizFeedback,"Option "+"ABCD"[i]+" selected.");
+                nextQuestion.hidden=false;
+                nextQuestion.disabled=false;
+            });
+            quizOptions.appendChild(b);
+        });
+
+        renderLadder();
     }
 
     async function generateSoloQuestion() {
-        if(solo.busy)return; solo.busy=true; soloStart.disabled=true; nextQuestion.disabled=true;
-        quizOptions.innerHTML='<div class="gxm-loading"><span class="gxm-spinner"></span><span>GRADE BOT is preparing your question...</span></div>'; status(quizFeedback,"");
+        if(solo.busy || solo.finished)return;
+
+        solo.busy=true;
+        soloStart.disabled=true;
+        nextQuestion.disabled=true;
+        nextQuestion.hidden=true;
+        quizOptions.innerHTML='<div class="gxm-loading"><span class="gxm-spinner"></span><span>GRADE BOT is preparing your question...</span></div>';
+        status(quizFeedback,"");
+
         try {
             if(!currentUser)throw new Error("Please sign in before starting practice.");
-            const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"generate_question",subject_id:solo.subjectId,difficulty:solo.number<5?"easy":solo.number<10?"normal":"hard",education_level:"ND",exam_source:"general"}});
-            if(error)throw error; if(!data || data.success===false)throw new Error(data?.error || "Question generation failed.");
+
+            const {data,error}=await db.functions.invoke("gx-arena",{
+                body:{
+                    action:"generate_question",
+                    subject_id:solo.subjectId,
+                    difficulty:solo.number<5?"easy":solo.number<10?"normal":"hard",
+                    education_level:"ND",
+                    exam_source:"general"
+                }
+            });
+
+            if(error)throw error;
+            if(!data || data.success===false)throw new Error(data?.error || "Question generation failed.");
+
             showSoloQuestion(data.question || data);
-        } catch(e) { quizOptions.innerHTML="";quizQuestion.textContent="We couldn't load this question.";status(quizFeedback,callError(e),true);const retry=document.createElement("button");retry.type="button";retry.className="gxm-confirm";retry.textContent="TRY AGAIN";retry.onclick=generateSoloQuestion;quizOptions.appendChild(retry); }
-        finally {solo.busy=false;soloStart.disabled=false;nextQuestion.disabled=false;}
+        } catch(e) {
+            quizOptions.innerHTML="";
+            quizQuestion.textContent="We couldn't load this question.";
+            status(quizFeedback,callError(e),true);
+
+            const retry=document.createElement("button");
+            retry.type="button";
+            retry.className="gxm-confirm";
+            retry.textContent="TRY AGAIN";
+            retry.onclick=generateSoloQuestion;
+            quizOptions.appendChild(retry);
+        } finally {
+            solo.busy=false;
+            soloStart.disabled=false;
+
+            // Do not expose LOCK ANSWER/NEXT QUESTION during generation.
+            if(solo.question && solo.selected===null) {
+                nextQuestion.hidden=true;
+                nextQuestion.disabled=false;
+            }
+        }
     }
 
     async function submitSoloAnswer() {
-        if(solo.selected===null || solo.busy || !solo.question)return;
-        solo.busy=true;nextQuestion.disabled=true;quizOptions.querySelectorAll("button").forEach(b=>b.disabled=true);status(quizFeedback,"Checking your answer securely...");
+        if(solo.selected===null || solo.busy || !solo.question || solo.finished)return;
+
+        solo.busy=true;
+        nextQuestion.disabled=true;
+        nextQuestion.hidden=true;
+        quizOptions.querySelectorAll("button").forEach(b=>b.disabled=true);
+        status(quizFeedback,"Checking your answer securely...");
+
         try {
-            const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"submit_solo_answer",question_id:solo.question.id,selected_option:"ABCD"[solo.selected]}});
-            if(error)throw error;if(!data || data.success===false)throw new Error(data?.error || "Your answer could not be checked.");
-            const correct=!!data.correct;const correctIndex=Number(data.answer_index);
-            quizOptions.querySelectorAll(".gxm-option").forEach((b,i)=>{if(i===correctIndex)b.classList.add("correct");if(i===solo.selected && !correct)b.classList.add("wrong");});
+            const {data,error}=await db.functions.invoke("gx-arena",{
+                body:{
+                    action:"submit_solo_answer",
+                    question_id:solo.question.id,
+                    selected_option:"ABCD"[solo.selected]
+                }
+            });
+
+            if(error)throw error;
+            if(!data || data.success===false)throw new Error(data?.error || "Your answer could not be checked.");
+
+            const correct=!!data.correct;
+            const correctIndex=Number(data.answer_index);
+
+            quizOptions.querySelectorAll(".gxm-option").forEach((b,i)=>{
+                if(i===correctIndex)b.classList.add("correct");
+                if(i===solo.selected && !correct)b.classList.add("wrong");
+            });
+
             status(quizFeedback,(correct?"Correct!":"Not quite.")+" "+(data.explanation || ""));
-            solo.number++;renderLadder();
-            if(solo.number>=15){solo.finished=true;renderLadder();nextQuestion.textContent="FINISH";nextQuestion.hidden=false;nextQuestion.onclick=()=>{resetSolo();showPanel("gxmHome");};}
-            else {nextQuestion.textContent="NEXT QUESTION";nextQuestion.hidden=false;nextQuestion.onclick=generateSoloQuestion;}
-        } catch(e) {status(quizFeedback,callError(e),true);nextQuestion.textContent="RETRY ANSWER";nextQuestion.hidden=false;}
-        finally {solo.busy=false;nextQuestion.disabled=false;}
+            solo.number++;
+            renderLadder();
+
+            if(solo.number>=15) {
+                solo.finished=true;
+                nextQuestion.textContent="FINISH";
+                nextQuestion.onclick=()=>{resetSolo();showPanel("gxmHome");};
+            } else {
+                nextQuestion.textContent="NEXT QUESTION";
+                nextQuestion.onclick=generateSoloQuestion;
+            }
+
+            nextQuestion.hidden=false;
+        } catch(e) {
+            quizOptions.querySelectorAll("button").forEach(b=>b.disabled=false);
+            status(quizFeedback,callError(e),true);
+            nextQuestion.textContent="RETRY ANSWER";
+            nextQuestion.onclick=submitSoloAnswer;
+            nextQuestion.hidden=false;
+        } finally {
+            solo.busy=false;
+            nextQuestion.disabled=false;
+        }
     }
     function resetSolo(){solo={number:0,subjectId:null,question:null,selected:null,busy:false,finished:false};quizOptions.innerHTML="";quizQuestion.textContent="Your question will appear here.";status(quizFeedback,"");nextQuestion.onclick=submitSoloAnswer;renderLadder();}
 
