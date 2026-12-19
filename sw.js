@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "gradex-arena-v1";
+const CACHE_NAME = "gradex-arena-v2";
 const APP_HOME = "/Grade-x-app/";
 
 self.addEventListener("install", (event) => {

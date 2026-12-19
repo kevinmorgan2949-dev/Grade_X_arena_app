@@ -920,8 +920,20 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
       navButtons[index].classList.add("active");
     }
 
+    // Remember the last top-level screen so a reload or Chrome restore
+    // returns the student to the same section.
+    try { localStorage.setItem("gx:lastTab", tabName); } catch (_) {}
     window.scrollTo(0, 0);
   }
+
+  // Restore the last selected section on startup. Authentication still
+  // controls whether the app itself is visible.
+  (function restoreLastTab() {
+    let saved = "home";
+    try { saved = localStorage.getItem("gx:lastTab") || "home"; } catch (_) {}
+    const allowed = ["home", "library", "bot", "arena", "store", "wallet", "profile", "messages", "profileSettings"];
+    switchTab(allowed.includes(saved) ? saved : "home");
+  })();
 
   // Modal handlers
   document.querySelectorAll('[data-open-view="create"]').forEach(btn => {

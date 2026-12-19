@@ -228,6 +228,10 @@ async function updateAppSession(session) {
     renderProfile();
 
     await loadDocuments();
+    if (typeof window.restoreGXArenaSession === "function") {
+        try { await window.restoreGXArenaSession(); }
+        catch (error) { console.warn("Arena resume skipped:", error); }
+    }
 }
 
 db.auth.onAuthStateChange(function (event, session) {
@@ -1135,10 +1139,15 @@ if (chatForm && chatInput && chatMessages) {
     const levels = ["LEVEL 01","LEVEL 02","LEVEL 03","LEVEL 04","SAFE 05","LEVEL 06","LEVEL 07","LEVEL 08","LEVEL 09","SAFE 10","LEVEL 11","LEVEL 12","LEVEL 13","LEVEL 14","GRAND 15"];
     let subjects = [], subjectsLoaded = false, subjectLoadPromise = null;
     let solo = { number: 0, subjectId: null, question: null, selected: null, busy: false, finished: false };
-    let room = null, roomPlayer = null, roomChannel = null, matchChannel = null, activeRoomQuestion = null, matchTimer = null, matchDeadline = null, hasAnswered = false;
-    let multiSubjectsLoaded = false;
+    let room = null, roomPlayer = null, roomChannel = null, matchChannel = null, activeRoomQuestion = null, matchTimer = null, matchPollTimer = null, matchDeadline = null, hasAnswered = false;
+    let multiSubjectsLoaded = false, processingRound = false, processingRoundId = null, lastProgressionAttempt = 0, loadingRound = false, restoringArenaRoom = false;
+    const ARENA_ROOM_KEY = "gx:activeArenaRoom";
+    const ARENA_PANEL_KEY = "gx:arenaPanel";
 
-    function showPanel(id) { ids.forEach(key => { if (panels[key]) panels[key].hidden = key !== id; }); }
+    function showPanel(id) {
+        ids.forEach(key => { if (panels[key]) panels[key].hidden = key !== id; });
+        try { localStorage.setItem(ARENA_PANEL_KEY, id); } catch (_) {}
+    }
     function status(el, msg, error=false) { if (!el) return; el.textContent = msg || ""; el.style.color = error ? "#ff9aa5" : ""; }
     function callError(error) { return error?.message || error?.details || "Something went wrong. Please try again."; }
     function escape(value) { return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -1348,6 +1357,7 @@ if (chatForm && chatInput && chatMessages) {
         status($("gxmLobbyStatus"),humans.length+" player(s) in room · "+humans.filter(p=>p.is_ready).length+" ready");$("gxmReady").textContent=mine?.is_ready?"CANCEL READY":"I'M READY";$("gxmStartMatch").hidden=!host;
     }
     async function enterRoom(roomId,code){
+        try { localStorage.setItem(ARENA_ROOM_KEY, roomId); } catch (_) {}
         if(roomChannel){await db.removeChannel(roomChannel);roomChannel=null;}room={id:roomId,code,host_id:null};
         const {data:r,error}=await db.from("gx_arena_rooms").select("id,room_code,host_id,status,question_count,question_time_seconds,current_round").eq("id",roomId).single();if(error)throw error;room={...r};
         $("gxmLobbyCode").textContent=code;showPanel("gxmLobby");await refreshLobby();
@@ -1357,21 +1367,116 @@ if (chatForm && chatInput && chatMessages) {
     async function toggleReady(){try{const {data:mine,error:findErr}=await db.from("gx_arena_room_players").select("is_ready").eq("room_id",room.id).eq("user_id",currentUser.id).single();if(findErr)throw findErr;const {data,error}=await db.rpc("gx_arena_set_ready",{p_room_id:room.id,p_is_ready:!mine.is_ready});if(error)throw error;if(!data?.success)throw new Error(data?.message||"Could not update ready status.");await refreshLobby();}catch(e){status($("gxmLobbyStatus"),callError(e),true);}}
     async function startMatch(){try{const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"start_match",room_id:room.id}});if(error)throw error;if(!data?.success)throw new Error(data?.error||"Could not start match.");room.status="in_progress";await startMultiplayerGame();}catch(e){status($("gxmLobbyStatus"),callError(e),true);}}
 
-    async function startMultiplayerGame(){if(!room || $("gxmMultiGame").hidden===false)return;showPanel("gxmMultiGame");if(roomChannel){await db.removeChannel(roomChannel);roomChannel=null;}
-        matchChannel=db.channel("gx-arena-live-"+room.id).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_questions",filter:"room_id=eq."+room.id},loadCurrentRound).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_answers",filter:"room_id=eq."+room.id},refreshMatchState).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_players",filter:"room_id=eq."+room.id},refreshScoreboard).subscribe();
-        await loadCurrentRound();await refreshScoreboard();
+    async function startMultiplayerGame(){
+        if(!room || $("gxmMultiGame").hidden===false) return;
+        showPanel("gxmMultiGame");
+        if(roomChannel){await db.removeChannel(roomChannel);roomChannel=null;}
+        if(matchChannel) await db.removeChannel(matchChannel);
+        matchChannel=db.channel("gx-arena-live-"+room.id)
+            .on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_questions",filter:"room_id=eq."+room.id},syncCurrentRound)
+            .on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_answers",filter:"room_id=eq."+room.id},refreshMatchState)
+            .on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_players",filter:"room_id=eq."+room.id},refreshScoreboard)
+            .subscribe();
+        await loadCurrentRound();
+        await refreshScoreboard();
+        if(matchPollTimer) clearInterval(matchPollTimer);
+        matchPollTimer=setInterval(syncCurrentRound,2500);
     }
-    async function loadCurrentRound(){if(!room)return;const {data,error}=await db.from("gx_arena_room_questions").select("id,room_id,question_id,round_number,status,opened_at,closes_at").eq("room_id",room.id).order("round_number",{ascending:false}).limit(1).maybeSingle();if(error||!data)return;activeRoomQuestion=data;hasAnswered=false;
-        const {data:q,error:qe}=await db.from("gx_arena_questions").select("id,question_text,options").eq("id",data.question_id).single();if(qe||!q)return;
-        $("gxmRound").textContent="ROUND "+String(data.round_number).padStart(2,"0")+" / 15";$("gxmMultiQuestion").textContent=q.question_text;const box=$("gxmMultiOptions");box.innerHTML="";
-        (q.options||[]).forEach((option,i)=>{const b=document.createElement("button");b.type="button";b.className="gxm-option";const l=document.createElement("span");l.className="gxm-letter";l.textContent="ABCD"[i];const t=document.createElement("span");t.textContent=option;b.append(l,t);b.addEventListener("click",()=>submitMultiplayerAnswer("ABCD"[i],b));box.appendChild(b);});status($("gxmMultiFeedback"),"Choose one answer before the timer ends.");
-        matchDeadline=data.closes_at?new Date(data.closes_at).getTime():Date.now()+Number(room.question_time_seconds||30)*1000;runTimer();await refreshMatchState();
+
+    async function syncCurrentRound(){
+        if(!room || loadingRound) return;
+        const {data,error}=await db.from("gx_arena_room_questions").select("id,room_id,question_id,round_number,status,opened_at,closes_at").eq("room_id",room.id).order("round_number",{ascending:false}).limit(1).maybeSingle();
+        if(error){console.warn("Round sync failed:",error);return;}
+        if(!data) return;
+        if(!activeRoomQuestion || data.id!==activeRoomQuestion.id){await loadCurrentRound();return;}
+        activeRoomQuestion=data;
+        if(data.status!=="open") $("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);
+        if(Date.now()>=matchDeadline || data.status!=="open") await processRoomProgression("expired");
+        else await refreshMatchState();
     }
-    function runTimer(){if(matchTimer)clearInterval(matchTimer);const tick=()=>{const left=Math.max(0,Math.ceil((matchDeadline-Date.now())/1000));$("gxmTimer").textContent=left+"s";if(left<=0){clearInterval(matchTimer);if(!hasAnswered)status($("gxmMultiFeedback"),"Time is up. Waiting for the round to close.");}};tick();matchTimer=setInterval(tick,500);}
-    async function submitMultiplayerAnswer(letter,button){if(hasAnswered||!activeRoomQuestion)return;hasAnswered=true;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);button.classList.add("selected");status($("gxmMultiFeedback"),"Answer locked. Waiting for the other players...");try{const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"submit_answer",room_id:room.id,room_question_id:activeRoomQuestion.id,selected_option:letter}});if(error)throw error;if(data?.success===false)throw new Error(data.error||"Answer could not be submitted.");}catch(e){hasAnswered=false;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=false);status($("gxmMultiFeedback"),callError(e),true);}}
-    async function refreshMatchState(){if(!activeRoomQuestion)return;const [{data:answers},{data:players}]=await Promise.all([db.from("gx_arena_answers").select("id,user_id").eq("room_question_id",activeRoomQuestion.id),db.from("gx_arena_room_players").select("id,user_id,status,score,correct_answers").eq("room_id",room.id).eq("participant_type","human")]);const count=(answers||[]).length;const active=(players||[]).filter(p=>p.status==="active").length;$("gxmAnswerCount").textContent=count+" / "+active+" ANSWERED";await refreshScoreboard();if(active>0&&count>=active)status($("gxmMultiFeedback"),"Everyone has answered. Waiting for the host to advance the round.");}
+
+    async function loadCurrentRound(){
+        if(!room || loadingRound) return;
+        loadingRound=true;
+        try{
+            const {data,error}=await db.from("gx_arena_room_questions").select("id,room_id,question_id,round_number,status,opened_at,closes_at").eq("room_id",room.id).order("round_number",{ascending:false}).limit(1).maybeSingle();
+            if(error || !data) return;
+            if(activeRoomQuestion?.id===data.id){activeRoomQuestion=data;await refreshMatchState();return;}
+            activeRoomQuestion=data;hasAnswered=false;processingRound=false;processingRoundId=null;lastProgressionAttempt=0;
+            const {data:q,error:qe}=await db.from("gx_arena_questions").select("id,question_text,options").eq("id",data.question_id).single();
+            if(qe||!q) return;
+            matchDeadline=data.closes_at?new Date(data.closes_at).getTime():Date.now()+Number(room.question_time_seconds||30)*1000;
+            const {data:mine}=await db.from("gx_arena_answers").select("id").eq("room_question_id",data.id).eq("user_id",currentUser.id);
+            hasAnswered=Boolean(mine?.length)||data.status!=="open"||Date.now()>=matchDeadline;
+            $("gxmRound").textContent="ROUND "+String(data.round_number).padStart(2,"0")+" / 15";
+            $("gxmMultiQuestion").textContent=q.question_text;
+            const box=$("gxmMultiOptions");box.innerHTML="";
+            (q.options||[]).forEach((option,i)=>{const b=document.createElement("button");b.type="button";b.className="gxm-option";const l=document.createElement("span");l.className="gxm-letter";l.textContent="ABCD"[i];const t=document.createElement("span");t.textContent=option;b.append(l,t);b.disabled=hasAnswered;b.addEventListener("click",()=>submitMultiplayerAnswer("ABCD"[i],b));box.appendChild(b);});
+            status($("gxmMultiFeedback"),mine?.length?"Your answer is already recorded. Waiting for the round to finish.":hasAnswered?"Time is up. This round is closing.":"Choose one answer before the timer ends.");
+            runTimer();await refreshMatchState();
+            if(hasAnswered && !mine?.length) await processRoomProgression("expired");
+        }finally{loadingRound=false;}
+    }
+
+    async function processRoomProgression(reason){
+        if(!room||!activeRoomQuestion||processingRound) return;
+        if(reason==="expired"&&Date.now()<matchDeadline) return;
+        const roundId=activeRoomQuestion.id;
+        if(processingRoundId===roundId&&Date.now()-lastProgressionAttempt<4000) return;
+        processingRound=true;processingRoundId=roundId;lastProgressionAttempt=Date.now();
+        $("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);
+        status($("gxmMultiFeedback"),reason==="expired"?"Time is up. Closing the round and syncing the next question...":"Everyone has answered. Moving to the next question...");
+        try{
+            const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"process_room",room_id:room.id}});
+            if(error) throw error;
+            if(data?.success===false) throw new Error(data.error||"The round could not be processed.");
+            await syncCurrentRound();
+        }catch(error){console.warn("Round progression request failed:",error);status($("gxmMultiFeedback"),"Round is closing. Reconnecting to the next question...");}
+        finally{processingRound=false;}
+    }
+
+    function runTimer(){
+        if(matchTimer)clearInterval(matchTimer);
+        const tick=()=>{const left=Math.max(0,Math.ceil((matchDeadline-Date.now())/1000));$("gxmTimer").textContent=left+"s";if(left<=0){clearInterval(matchTimer);$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);if(!hasAnswered)status($("gxmMultiFeedback"),"Time is up. Closing this round...");processRoomProgression("expired");}};
+        tick();matchTimer=setInterval(tick,500);
+    }
+
+    async function submitMultiplayerAnswer(letter,button){
+        if(hasAnswered||!activeRoomQuestion)return;
+        if(Date.now()>=matchDeadline||activeRoomQuestion.status!=="open"){
+            hasAnswered=true;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);status($("gxmMultiFeedback"),"Time is up. Your late answer was not submitted.");await processRoomProgression("expired");return;
+        }
+        hasAnswered=true;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);button.classList.add("selected");status($("gxmMultiFeedback"),"Answer locked. Waiting for the other players...");
+        try{const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"submit_answer",room_id:room.id,room_question_id:activeRoomQuestion.id,selected_option:letter}});if(error)throw error;if(data?.success===false)throw new Error(data.error||"Answer could not be submitted.");}
+        catch(e){const message=callError(e);if(Date.now()>=matchDeadline||/closed|expired|deadline|time/i.test(message)){status($("gxmMultiFeedback"),"This round has closed. Syncing the next question...");await processRoomProgression("expired");}else{hasAnswered=false;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=false);status($("gxmMultiFeedback"),message,true);}}
+    }
+
+    async function refreshMatchState(){
+        if(!activeRoomQuestion||!room)return;
+        const [{data:answers},{data:players}]=await Promise.all([db.from("gx_arena_answers").select("id,user_id").eq("room_question_id",activeRoomQuestion.id),db.from("gx_arena_room_players").select("id,user_id,status,score,correct_answers").eq("room_id",room.id).eq("participant_type","human")]);
+        const count=(answers||[]).length;const active=(players||[]).filter(p=>p.status==="active").length;$("gxmAnswerCount").textContent=count+" / "+active+" ANSWERED";await refreshScoreboard();
+        if(active>0&&count>=active) await processRoomProgression("all_answered");
+    }
     async function refreshScoreboard(){if(!room)return;const {data,error}=await db.from("gx_arena_room_players").select("user_id,status,score,correct_answers").eq("room_id",room.id).eq("participant_type","human").order("score",{ascending:false});if(error)return;$("gxmScoreboard").innerHTML=(data||[]).map((p,i)=>'<div class="gxm-player-row"><span>#'+(i+1)+' '+escape(p.user_id===currentUser?.id?'You':'Player')+'</span><small>'+Number(p.score||0)+' pts · '+Number(p.correct_answers||0)+' correct</small></div>').join("");}
-    async function leaveRoom(){if(roomChannel)await db.removeChannel(roomChannel);if(matchChannel)await db.removeChannel(matchChannel);roomChannel=matchChannel=null;if(matchTimer)clearInterval(matchTimer);room=null;activeRoomQuestion=null;showPanel("gxmHome");}
+    async function leaveRoom(){if(roomChannel)await db.removeChannel(roomChannel);if(matchChannel)await db.removeChannel(matchChannel);roomChannel=matchChannel=null;if(matchTimer)clearInterval(matchTimer);if(matchPollTimer)clearInterval(matchPollTimer);matchTimer=matchPollTimer=null;room=null;activeRoomQuestion=null;processingRound=false;processingRoundId=null;try{localStorage.removeItem(ARENA_ROOM_KEY);}catch(_){}showPanel("gxmHome");}
+
+    async function restoreArenaRoom(){
+        if(restoringArenaRoom||room||!currentUser)return;
+        let savedRoomId="";try{savedRoomId=localStorage.getItem(ARENA_ROOM_KEY)||"";}catch(_){}
+        if(!savedRoomId)return;restoringArenaRoom=true;
+        try{
+            const [{data:r,error:re},{data:membership,error:me}]=await Promise.all([
+                db.from("gx_arena_rooms").select("id,room_code,host_id,status,question_count,question_time_seconds,current_round").eq("id",savedRoomId).maybeSingle(),
+                db.from("gx_arena_room_players").select("id,status").eq("room_id",savedRoomId).eq("user_id",currentUser.id).eq("participant_type","human").neq("status","left").maybeSingle()
+            ]);
+            if(re)throw re;if(me)throw me;
+            if(!r||!membership||!["waiting","starting","in_progress"].includes(r.status)){try{localStorage.removeItem(ARENA_ROOM_KEY);}catch(_){}return;}
+            if(typeof window.switchTab==="function") window.switchTab("arena");
+            await enterRoom(r.id,r.room_code);
+        }catch(error){console.warn("Could not resume Arena room:",error);}finally{restoringArenaRoom=false;}
+    }
+    window.restoreGXArenaSession=restoreArenaRoom;
+    document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&room&&$("gxmMultiGame").hidden===false)syncCurrentRound().catch(error=>console.warn("Arena foreground sync failed:",error));});
 
     $("gxmChooseSolo")?.addEventListener("click",async()=>{showPanel("gxmSoloSetup");try{await loadSubjects();}catch(_){}});
     $("gxmChooseMulti")?.addEventListener("click",async()=>{showPanel("gxmMultiSetup");try{await loadSubjects();}catch(e){status($("gxmMultiStatus"),callError(e),true);}});
@@ -1380,7 +1485,10 @@ if (chatForm && chatInput && chatMessages) {
     $("gxmCreateRoom")?.addEventListener("click",createRoom);$("gxmJoinRoom")?.addEventListener("click",joinRoom);$("gxmReady")?.addEventListener("click",toggleReady);$("gxmStartMatch")?.addEventListener("click",startMatch);$("gxmLeaveRoom")?.addEventListener("click",leaveRoom);
     $("gxmExit")?.addEventListener("click",()=>{if(room)leaveRoom();else{resetSolo();showPanel("gxmHome");}});
     $("gxmRoomCode")?.addEventListener("input",e=>{e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);});
-    resetSolo();showPanel("gxmHome");
+    resetSolo();
+    let savedArenaPanel="gxmHome";try{savedArenaPanel=localStorage.getItem(ARENA_PANEL_KEY)||"gxmHome";}catch(_){}
+    if(!ids.includes(savedArenaPanel)||savedArenaPanel==="quizArea")savedArenaPanel="gxmHome";
+    showPanel(savedArenaPanel);
 })();
 
 // ============================================
