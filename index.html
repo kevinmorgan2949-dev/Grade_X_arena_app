@@ -693,65 +693,87 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
       </div>
     </section>
 
-    <!-- 7. PROFILE VIEW -->
-    <section id="viewProfile" class="ig-view" hidden>
-      <div class="ig-profile-header">
-        <div class="ig-profile-info">
-          <div class="ig-profile-pic">
-            <img id="gxProfilePreviewImage" src="" alt="" hidden>
-            <span id="gxProfilePreviewFallback">👤</span>
-          </div>
-          <div class="ig-profile-stats">
-            <div><strong id="gxProfilePostCount">0</strong><span>Posts</span></div>
-            <div><strong id="gxProfileFollowerCount">0</strong><span>Followers</span></div>
-            <div><strong id="gxProfileFollowingCount">0</strong><span>Following</span></div>
-          </div>
-        </div>
-        <div style="margin-top: 12px;">
-          <strong id="gxSocialProfileName" style="font-size: 15px;">GRADE X Student</strong>
-          <p style="font-size: 12px; color: var(--text-muted); margin-top: 4px;" id="gxSocialProfileBio">🎓 Learning • Knowledge • Growth</p>
-        </div>
-        <div style="display: flex; gap: 8px; margin-top: 12px;">
-          <button class="ig-btn-secondary" onclick="switchTab('profileSettings')" style="margin:0;">Edit profile</button>
+    <!-- 7. PROFILE VIEW — GRADE X SOCIAL PROFILE -->
+    <section id="viewProfile" class="ig-view gx-profile-screen" hidden>
+      <div class="gx-profile-topbar">
+        <div class="gx-profile-brand">GRADE <b>X</b></div>
+        <div class="gx-profile-top-actions">
+          <button type="button" class="gx-profile-top-icon" data-open-profile-create aria-label="Create post">＋</button>
+          <button type="button" class="gx-profile-top-icon" id="gxProfileOptionsBtn" aria-label="Account options">⋮</button>
         </div>
       </div>
-
-      <div class="ig-page-container" style="padding-top: 0;">
-        <h3 style="font-size: 14px; font-weight: 700; margin-bottom: 8px;">My Posts</h3>
-        <div class="gx-profile-posts-grid" id="gxProfilePostsGrid">
-          <div class="ig-grid-square"><p style="font-size:11px; color:var(--text-muted)">No posts</p></div>
+      <div class="gx-profile-identity">
+        <div class="gx-profile-avatar-wrap">
+          <img id="profileAvatarImage" src="" alt="Profile picture" hidden>
+          <span id="profileAvatarFallback">👤</span>
+        </div>
+        <div class="gx-profile-identity-copy">
+          <strong id="gxSocialProfileName">GRADE X Student</strong>
+          <span id="gxSocialProfileUsername">@student</span>
+          <p id="gxSocialProfileBio">🎓 Learning • Knowledge • Growth</p>
         </div>
       </div>
+      <div class="gx-profile-stats-row">
+        <div><strong id="gxProfilePostCount">0</strong><span>Posts</span></div>
+        <div><strong id="gxProfileFollowerCount">0</strong><span>Followers</span></div>
+        <div><strong id="gxProfileFollowingCount">0</strong><span>Following</span></div>
+      </div>
+      <div class="gx-profile-main-actions">
+        <button type="button" class="gx-profile-edit-btn" onclick="switchTab('profileSettings')">✎ &nbsp; Edit Profile</button>
+      </div>
+      <div class="gx-profile-highlights" aria-label="Profile highlights">
+        <div class="gx-profile-highlight"><span>＋</span><small>New</small></div>
+        <div class="gx-profile-highlight"><span>♛</span><small>GX Arena</small></div>
+        <div class="gx-profile-highlight"><span>🎮</span><small>Gaming</small></div>
+        <div class="gx-profile-highlight"><span>♫</span><small>Music</small></div>
+        <div class="gx-profile-highlight"><span>☆</span><small>Life</small></div>
+      </div>
+      <div class="gx-profile-tabs" role="tablist" aria-label="Profile content">
+        <button type="button" class="active" data-profile-tab="posts" role="tab" aria-selected="true">▦ <span>Posts</span></button>
+        <button type="button" data-profile-tab="saved" role="tab" aria-selected="false">♧ <span>Saved</span></button>
+        <button type="button" data-profile-tab="media" role="tab" aria-selected="false">▷ <span>Media</span></button>
+      </div>
+      <div class="gx-profile-posts-grid" id="gxProfilePostsGrid"><div class="gx-profile-empty">Your posts will appear here.</div></div>
     </section>
 
-    <!-- PROFILE SETTINGS PAGE -->
+    <!-- EDIT PROFILE -->
     <section id="profilePage" class="ig-view" hidden>
-      <div class="ig-page-container">
-        <h2 class="ig-section-title">👤 Account Settings</h2>
-        <p class="ig-section-desc">Manage your student credentials.</p>
-        
-        <div class="ig-card">
-          <div style="text-align: center; margin-bottom: 12px;">
-            <label for="profilePictureInput" style="cursor: pointer; color: #a985ff; font-size: 12px; font-weight: 600;">📷 Change Profile Picture</label>
-            <input type="file" id="profilePictureInput" accept="image/*" hidden>
-          </div>
-
-          <label style="font-size:12px; margin-bottom:4px; display:block;">Display Name</label>
-          <input type="text" id="profileNameInput" placeholder="Your name" style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:#15072b; color:#fff; margin-bottom:10px;">
-          
-          <label style="font-size:12px; margin-bottom:4px; display:block;">Username</label>
-          <input type="text" id="profileUsernameInput" placeholder="Username" style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:#15072b; color:#fff; margin-bottom:10px;">
-          
-          <label style="font-size:12px; margin-bottom:4px; display:block;">Bio</label>
-          <textarea id="profileBioInput" placeholder="Bio..." style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:#15072b; color:#fff; margin-bottom:12px; min-height:60px;"></textarea>
-          
-          <button id="saveProfileBtn" class="ig-btn-primary">Save Changes</button>
-          <p id="profileStatus" class="status-message"></p>
-        </div>
-
-        <button id="signOutBtn" class="ig-btn-secondary" style="border-color: rgba(251,113,133,0.3); color: #fb7185; background: rgba(251,113,133,0.05); margin-top: 20px;">Sign Out</button>
+      <div class="gx-settings-page-head"><button type="button" onclick="switchTab('profile')">‹</button><h2>Edit Profile</h2><span></span></div>
+      <div class="ig-page-container gx-edit-profile-container">
+        <div class="gx-edit-avatar"><img id="gxEditAvatarPreview" src="" alt="Profile preview" hidden><span id="gxEditAvatarFallback">👤</span><label for="profilePictureInput">Change photo</label><input type="file" id="profilePictureInput" accept="image/jpeg,image/png,image/webp,image/gif" hidden></div>
+        <label for="profileNameInput">Display name</label><input type="text" id="profileNameInput" placeholder="Your display name" maxlength="40">
+        <label for="profileUsernameInput">Username</label><input type="text" id="profileUsernameInput" placeholder="username" maxlength="20">
+        <label for="profileBioInput">Bio</label><textarea id="profileBioInput" placeholder="Write something about yourself" maxlength="160"></textarea>
+        <button id="saveProfileBtn" class="gx-profile-edit-btn">Save Changes</button><p id="profileStatus" class="status-message" role="status"></p>
       </div>
     </section>
+
+    <!-- ACCOUNT OPTIONS -->
+    <section id="viewAccountOptions" class="ig-view gx-account-options" hidden>
+      <div class="gx-settings-page-head"><button type="button" onclick="switchTab('profile')">‹</button><h2>Account Options</h2><span></span></div>
+      <div class="gx-account-option-list">
+        <button data-setting-page="settings-privacy"><span>⚙</span><b>Settings and Privacy</b><i>›</i></button>
+        <button data-setting-page="privacy"><span>▣</span><b>Privacy Settings</b><i>›</i></button>
+        <button data-setting-page="account"><span>⬡</span><b>Account Settings</b><i>›</i></button>
+        <button data-setting-page="notifications"><span>♧</span><b>Notifications</b><i>›</i></button>
+        <button data-setting-page="two-factor"><span>♙</span><b>Two-Factor Authentication</b><i>›</i></button>
+        <button data-setting-page="payments"><span>▤</span><b>Payments and Wallet</b><i>›</i></button>
+        <button data-setting-page="help"><span>?</span><b>Help Center</b><i>›</i></button>
+        <button data-setting-page="about"><span>ⓘ</span><b>About GRADE X</b><i>›</i></button>
+        <button data-setting-page="terms"><span>▤</span><b>Terms and Conditions</b><i>›</i></button>
+        <button class="gx-logout-option" id="gxProfileLogoutBtn"><span>⇥</span><b>Log Out</b><i>›</i></button>
+      </div>
+      <button type="button" class="gx-settings-cancel" onclick="switchTab('profile')">Cancel</button>
+    </section>
+    <section id="viewSettingDetail" class="ig-view gx-setting-detail" hidden>
+      <div class="gx-settings-page-head"><button type="button" id="gxSettingBackBtn">‹</button><h2 id="gxSettingDetailTitle">Settings</h2><span></span></div>
+      <div class="gx-setting-detail-body" id="gxSettingDetailBody"></div>
+    </section>
+
+    <div class="gx-post-viewer" id="gxProfilePostViewer" hidden>
+      <button type="button" class="gx-post-viewer-close" id="gxProfilePostViewerClose" aria-label="Close">×</button>
+      <div id="gxProfilePostViewerContent"></div>
+    </div>
 
     <!-- MESSAGES VIEW (Instagram style) -->
     <section id="viewMessages" class="ig-view" hidden>
@@ -900,7 +922,9 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
       wallet: "viewWallet",
       profile: "viewProfile",
       messages: "viewMessages",
-      profileSettings: "profilePage"
+      profileSettings: "profilePage",
+      accountOptions: "viewAccountOptions",
+      settingDetail: "viewSettingDetail"
     };
 
     Object.values(views).forEach(id => {
@@ -920,20 +944,8 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
       navButtons[index].classList.add("active");
     }
 
-    // Remember the last top-level screen so a reload or Chrome restore
-    // returns the student to the same section.
-    try { localStorage.setItem("gx:lastTab", tabName); } catch (_) {}
     window.scrollTo(0, 0);
   }
-
-  // Restore the last selected section on startup. Authentication still
-  // controls whether the app itself is visible.
-  (function restoreLastTab() {
-    let saved = "home";
-    try { saved = localStorage.getItem("gx:lastTab") || "home"; } catch (_) {}
-    const allowed = ["home", "library", "bot", "arena", "store", "wallet", "profile", "messages", "profileSettings"];
-    switchTab(allowed.includes(saved) ? saved : "home");
-  })();
 
   // Modal handlers
   document.querySelectorAll('[data-open-view="create"]').forEach(btn => {

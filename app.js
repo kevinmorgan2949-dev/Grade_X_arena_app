@@ -228,10 +228,6 @@ async function updateAppSession(session) {
     renderProfile();
 
     await loadDocuments();
-    if (typeof window.restoreGXArenaSession === "function") {
-        try { await window.restoreGXArenaSession(); }
-        catch (error) { console.warn("Arena resume skipped:", error); }
-    }
 }
 
 db.auth.onAuthStateChange(function (event, session) {
@@ -1139,15 +1135,10 @@ if (chatForm && chatInput && chatMessages) {
     const levels = ["LEVEL 01","LEVEL 02","LEVEL 03","LEVEL 04","SAFE 05","LEVEL 06","LEVEL 07","LEVEL 08","LEVEL 09","SAFE 10","LEVEL 11","LEVEL 12","LEVEL 13","LEVEL 14","GRAND 15"];
     let subjects = [], subjectsLoaded = false, subjectLoadPromise = null;
     let solo = { number: 0, subjectId: null, question: null, selected: null, busy: false, finished: false };
-    let room = null, roomPlayer = null, roomChannel = null, matchChannel = null, activeRoomQuestion = null, matchTimer = null, matchPollTimer = null, matchDeadline = null, hasAnswered = false;
-    let multiSubjectsLoaded = false, processingRound = false, processingRoundId = null, lastProgressionAttempt = 0, loadingRound = false, restoringArenaRoom = false;
-    const ARENA_ROOM_KEY = "gx:activeArenaRoom";
-    const ARENA_PANEL_KEY = "gx:arenaPanel";
+    let room = null, roomPlayer = null, roomChannel = null, matchChannel = null, activeRoomQuestion = null, matchTimer = null, matchDeadline = null, hasAnswered = false;
+    let multiSubjectsLoaded = false;
 
-    function showPanel(id) {
-        ids.forEach(key => { if (panels[key]) panels[key].hidden = key !== id; });
-        try { localStorage.setItem(ARENA_PANEL_KEY, id); } catch (_) {}
-    }
+    function showPanel(id) { ids.forEach(key => { if (panels[key]) panels[key].hidden = key !== id; }); }
     function status(el, msg, error=false) { if (!el) return; el.textContent = msg || ""; el.style.color = error ? "#ff9aa5" : ""; }
     function callError(error) { return error?.message || error?.details || "Something went wrong. Please try again."; }
     function escape(value) { return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -1357,7 +1348,6 @@ if (chatForm && chatInput && chatMessages) {
         status($("gxmLobbyStatus"),humans.length+" player(s) in room · "+humans.filter(p=>p.is_ready).length+" ready");$("gxmReady").textContent=mine?.is_ready?"CANCEL READY":"I'M READY";$("gxmStartMatch").hidden=!host;
     }
     async function enterRoom(roomId,code){
-        try { localStorage.setItem(ARENA_ROOM_KEY, roomId); } catch (_) {}
         if(roomChannel){await db.removeChannel(roomChannel);roomChannel=null;}room={id:roomId,code,host_id:null};
         const {data:r,error}=await db.from("gx_arena_rooms").select("id,room_code,host_id,status,question_count,question_time_seconds,current_round").eq("id",roomId).single();if(error)throw error;room={...r};
         $("gxmLobbyCode").textContent=code;showPanel("gxmLobby");await refreshLobby();
@@ -1367,116 +1357,21 @@ if (chatForm && chatInput && chatMessages) {
     async function toggleReady(){try{const {data:mine,error:findErr}=await db.from("gx_arena_room_players").select("is_ready").eq("room_id",room.id).eq("user_id",currentUser.id).single();if(findErr)throw findErr;const {data,error}=await db.rpc("gx_arena_set_ready",{p_room_id:room.id,p_is_ready:!mine.is_ready});if(error)throw error;if(!data?.success)throw new Error(data?.message||"Could not update ready status.");await refreshLobby();}catch(e){status($("gxmLobbyStatus"),callError(e),true);}}
     async function startMatch(){try{const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"start_match",room_id:room.id}});if(error)throw error;if(!data?.success)throw new Error(data?.error||"Could not start match.");room.status="in_progress";await startMultiplayerGame();}catch(e){status($("gxmLobbyStatus"),callError(e),true);}}
 
-    async function startMultiplayerGame(){
-        if(!room || $("gxmMultiGame").hidden===false) return;
-        showPanel("gxmMultiGame");
-        if(roomChannel){await db.removeChannel(roomChannel);roomChannel=null;}
-        if(matchChannel) await db.removeChannel(matchChannel);
-        matchChannel=db.channel("gx-arena-live-"+room.id)
-            .on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_questions",filter:"room_id=eq."+room.id},syncCurrentRound)
-            .on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_answers",filter:"room_id=eq."+room.id},refreshMatchState)
-            .on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_players",filter:"room_id=eq."+room.id},refreshScoreboard)
-            .subscribe();
-        await loadCurrentRound();
-        await refreshScoreboard();
-        if(matchPollTimer) clearInterval(matchPollTimer);
-        matchPollTimer=setInterval(syncCurrentRound,2500);
+    async function startMultiplayerGame(){if(!room || $("gxmMultiGame").hidden===false)return;showPanel("gxmMultiGame");if(roomChannel){await db.removeChannel(roomChannel);roomChannel=null;}
+        matchChannel=db.channel("gx-arena-live-"+room.id).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_questions",filter:"room_id=eq."+room.id},loadCurrentRound).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_answers",filter:"room_id=eq."+room.id},refreshMatchState).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_players",filter:"room_id=eq."+room.id},refreshScoreboard).subscribe();
+        await loadCurrentRound();await refreshScoreboard();
     }
-
-    async function syncCurrentRound(){
-        if(!room || loadingRound) return;
-        const {data,error}=await db.from("gx_arena_room_questions").select("id,room_id,question_id,round_number,status,opened_at,closes_at").eq("room_id",room.id).order("round_number",{ascending:false}).limit(1).maybeSingle();
-        if(error){console.warn("Round sync failed:",error);return;}
-        if(!data) return;
-        if(!activeRoomQuestion || data.id!==activeRoomQuestion.id){await loadCurrentRound();return;}
-        activeRoomQuestion=data;
-        if(data.status!=="open") $("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);
-        if(Date.now()>=matchDeadline || data.status!=="open") await processRoomProgression("expired");
-        else await refreshMatchState();
+    async function loadCurrentRound(){if(!room)return;const {data,error}=await db.from("gx_arena_room_questions").select("id,room_id,question_id,round_number,status,opened_at,closes_at").eq("room_id",room.id).order("round_number",{ascending:false}).limit(1).maybeSingle();if(error||!data)return;activeRoomQuestion=data;hasAnswered=false;
+        const {data:q,error:qe}=await db.from("gx_arena_questions").select("id,question_text,options").eq("id",data.question_id).single();if(qe||!q)return;
+        $("gxmRound").textContent="ROUND "+String(data.round_number).padStart(2,"0")+" / 15";$("gxmMultiQuestion").textContent=q.question_text;const box=$("gxmMultiOptions");box.innerHTML="";
+        (q.options||[]).forEach((option,i)=>{const b=document.createElement("button");b.type="button";b.className="gxm-option";const l=document.createElement("span");l.className="gxm-letter";l.textContent="ABCD"[i];const t=document.createElement("span");t.textContent=option;b.append(l,t);b.addEventListener("click",()=>submitMultiplayerAnswer("ABCD"[i],b));box.appendChild(b);});status($("gxmMultiFeedback"),"Choose one answer before the timer ends.");
+        matchDeadline=data.closes_at?new Date(data.closes_at).getTime():Date.now()+Number(room.question_time_seconds||30)*1000;runTimer();await refreshMatchState();
     }
-
-    async function loadCurrentRound(){
-        if(!room || loadingRound) return;
-        loadingRound=true;
-        try{
-            const {data,error}=await db.from("gx_arena_room_questions").select("id,room_id,question_id,round_number,status,opened_at,closes_at").eq("room_id",room.id).order("round_number",{ascending:false}).limit(1).maybeSingle();
-            if(error || !data) return;
-            if(activeRoomQuestion?.id===data.id){activeRoomQuestion=data;await refreshMatchState();return;}
-            activeRoomQuestion=data;hasAnswered=false;processingRound=false;processingRoundId=null;lastProgressionAttempt=0;
-            const {data:q,error:qe}=await db.from("gx_arena_questions").select("id,question_text,options").eq("id",data.question_id).single();
-            if(qe||!q) return;
-            matchDeadline=data.closes_at?new Date(data.closes_at).getTime():Date.now()+Number(room.question_time_seconds||30)*1000;
-            const {data:mine}=await db.from("gx_arena_answers").select("id").eq("room_question_id",data.id).eq("user_id",currentUser.id);
-            hasAnswered=Boolean(mine?.length)||data.status!=="open"||Date.now()>=matchDeadline;
-            $("gxmRound").textContent="ROUND "+String(data.round_number).padStart(2,"0")+" / 15";
-            $("gxmMultiQuestion").textContent=q.question_text;
-            const box=$("gxmMultiOptions");box.innerHTML="";
-            (q.options||[]).forEach((option,i)=>{const b=document.createElement("button");b.type="button";b.className="gxm-option";const l=document.createElement("span");l.className="gxm-letter";l.textContent="ABCD"[i];const t=document.createElement("span");t.textContent=option;b.append(l,t);b.disabled=hasAnswered;b.addEventListener("click",()=>submitMultiplayerAnswer("ABCD"[i],b));box.appendChild(b);});
-            status($("gxmMultiFeedback"),mine?.length?"Your answer is already recorded. Waiting for the round to finish.":hasAnswered?"Time is up. This round is closing.":"Choose one answer before the timer ends.");
-            runTimer();await refreshMatchState();
-            if(hasAnswered && !mine?.length) await processRoomProgression("expired");
-        }finally{loadingRound=false;}
-    }
-
-    async function processRoomProgression(reason){
-        if(!room||!activeRoomQuestion||processingRound) return;
-        if(reason==="expired"&&Date.now()<matchDeadline) return;
-        const roundId=activeRoomQuestion.id;
-        if(processingRoundId===roundId&&Date.now()-lastProgressionAttempt<4000) return;
-        processingRound=true;processingRoundId=roundId;lastProgressionAttempt=Date.now();
-        $("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);
-        status($("gxmMultiFeedback"),reason==="expired"?"Time is up. Closing the round and syncing the next question...":"Everyone has answered. Moving to the next question...");
-        try{
-            const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"process_room",room_id:room.id}});
-            if(error) throw error;
-            if(data?.success===false) throw new Error(data.error||"The round could not be processed.");
-            await syncCurrentRound();
-        }catch(error){console.warn("Round progression request failed:",error);status($("gxmMultiFeedback"),"Round is closing. Reconnecting to the next question...");}
-        finally{processingRound=false;}
-    }
-
-    function runTimer(){
-        if(matchTimer)clearInterval(matchTimer);
-        const tick=()=>{const left=Math.max(0,Math.ceil((matchDeadline-Date.now())/1000));$("gxmTimer").textContent=left+"s";if(left<=0){clearInterval(matchTimer);$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);if(!hasAnswered)status($("gxmMultiFeedback"),"Time is up. Closing this round...");processRoomProgression("expired");}};
-        tick();matchTimer=setInterval(tick,500);
-    }
-
-    async function submitMultiplayerAnswer(letter,button){
-        if(hasAnswered||!activeRoomQuestion)return;
-        if(Date.now()>=matchDeadline||activeRoomQuestion.status!=="open"){
-            hasAnswered=true;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);status($("gxmMultiFeedback"),"Time is up. Your late answer was not submitted.");await processRoomProgression("expired");return;
-        }
-        hasAnswered=true;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);button.classList.add("selected");status($("gxmMultiFeedback"),"Answer locked. Waiting for the other players...");
-        try{const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"submit_answer",room_id:room.id,room_question_id:activeRoomQuestion.id,selected_option:letter}});if(error)throw error;if(data?.success===false)throw new Error(data.error||"Answer could not be submitted.");}
-        catch(e){const message=callError(e);if(Date.now()>=matchDeadline||/closed|expired|deadline|time/i.test(message)){status($("gxmMultiFeedback"),"This round has closed. Syncing the next question...");await processRoomProgression("expired");}else{hasAnswered=false;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=false);status($("gxmMultiFeedback"),message,true);}}
-    }
-
-    async function refreshMatchState(){
-        if(!activeRoomQuestion||!room)return;
-        const [{data:answers},{data:players}]=await Promise.all([db.from("gx_arena_answers").select("id,user_id").eq("room_question_id",activeRoomQuestion.id),db.from("gx_arena_room_players").select("id,user_id,status,score,correct_answers").eq("room_id",room.id).eq("participant_type","human")]);
-        const count=(answers||[]).length;const active=(players||[]).filter(p=>p.status==="active").length;$("gxmAnswerCount").textContent=count+" / "+active+" ANSWERED";await refreshScoreboard();
-        if(active>0&&count>=active) await processRoomProgression("all_answered");
-    }
+    function runTimer(){if(matchTimer)clearInterval(matchTimer);const tick=()=>{const left=Math.max(0,Math.ceil((matchDeadline-Date.now())/1000));$("gxmTimer").textContent=left+"s";if(left<=0){clearInterval(matchTimer);if(!hasAnswered)status($("gxmMultiFeedback"),"Time is up. Waiting for the round to close.");}};tick();matchTimer=setInterval(tick,500);}
+    async function submitMultiplayerAnswer(letter,button){if(hasAnswered||!activeRoomQuestion)return;hasAnswered=true;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);button.classList.add("selected");status($("gxmMultiFeedback"),"Answer locked. Waiting for the other players...");try{const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"submit_answer",room_id:room.id,room_question_id:activeRoomQuestion.id,selected_option:letter}});if(error)throw error;if(data?.success===false)throw new Error(data.error||"Answer could not be submitted.");}catch(e){hasAnswered=false;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=false);status($("gxmMultiFeedback"),callError(e),true);}}
+    async function refreshMatchState(){if(!activeRoomQuestion)return;const [{data:answers},{data:players}]=await Promise.all([db.from("gx_arena_answers").select("id,user_id").eq("room_question_id",activeRoomQuestion.id),db.from("gx_arena_room_players").select("id,user_id,status,score,correct_answers").eq("room_id",room.id).eq("participant_type","human")]);const count=(answers||[]).length;const active=(players||[]).filter(p=>p.status==="active").length;$("gxmAnswerCount").textContent=count+" / "+active+" ANSWERED";await refreshScoreboard();if(active>0&&count>=active)status($("gxmMultiFeedback"),"Everyone has answered. Waiting for the host to advance the round.");}
     async function refreshScoreboard(){if(!room)return;const {data,error}=await db.from("gx_arena_room_players").select("user_id,status,score,correct_answers").eq("room_id",room.id).eq("participant_type","human").order("score",{ascending:false});if(error)return;$("gxmScoreboard").innerHTML=(data||[]).map((p,i)=>'<div class="gxm-player-row"><span>#'+(i+1)+' '+escape(p.user_id===currentUser?.id?'You':'Player')+'</span><small>'+Number(p.score||0)+' pts · '+Number(p.correct_answers||0)+' correct</small></div>').join("");}
-    async function leaveRoom(){if(roomChannel)await db.removeChannel(roomChannel);if(matchChannel)await db.removeChannel(matchChannel);roomChannel=matchChannel=null;if(matchTimer)clearInterval(matchTimer);if(matchPollTimer)clearInterval(matchPollTimer);matchTimer=matchPollTimer=null;room=null;activeRoomQuestion=null;processingRound=false;processingRoundId=null;try{localStorage.removeItem(ARENA_ROOM_KEY);}catch(_){}showPanel("gxmHome");}
-
-    async function restoreArenaRoom(){
-        if(restoringArenaRoom||room||!currentUser)return;
-        let savedRoomId="";try{savedRoomId=localStorage.getItem(ARENA_ROOM_KEY)||"";}catch(_){}
-        if(!savedRoomId)return;restoringArenaRoom=true;
-        try{
-            const [{data:r,error:re},{data:membership,error:me}]=await Promise.all([
-                db.from("gx_arena_rooms").select("id,room_code,host_id,status,question_count,question_time_seconds,current_round").eq("id",savedRoomId).maybeSingle(),
-                db.from("gx_arena_room_players").select("id,status").eq("room_id",savedRoomId).eq("user_id",currentUser.id).eq("participant_type","human").neq("status","left").maybeSingle()
-            ]);
-            if(re)throw re;if(me)throw me;
-            if(!r||!membership||!["waiting","starting","in_progress"].includes(r.status)){try{localStorage.removeItem(ARENA_ROOM_KEY);}catch(_){}return;}
-            if(typeof window.switchTab==="function") window.switchTab("arena");
-            await enterRoom(r.id,r.room_code);
-        }catch(error){console.warn("Could not resume Arena room:",error);}finally{restoringArenaRoom=false;}
-    }
-    window.restoreGXArenaSession=restoreArenaRoom;
-    document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&room&&$("gxmMultiGame").hidden===false)syncCurrentRound().catch(error=>console.warn("Arena foreground sync failed:",error));});
+    async function leaveRoom(){if(roomChannel)await db.removeChannel(roomChannel);if(matchChannel)await db.removeChannel(matchChannel);roomChannel=matchChannel=null;if(matchTimer)clearInterval(matchTimer);room=null;activeRoomQuestion=null;showPanel("gxmHome");}
 
     $("gxmChooseSolo")?.addEventListener("click",async()=>{showPanel("gxmSoloSetup");try{await loadSubjects();}catch(_){}});
     $("gxmChooseMulti")?.addEventListener("click",async()=>{showPanel("gxmMultiSetup");try{await loadSubjects();}catch(e){status($("gxmMultiStatus"),callError(e),true);}});
@@ -1485,10 +1380,7 @@ if (chatForm && chatInput && chatMessages) {
     $("gxmCreateRoom")?.addEventListener("click",createRoom);$("gxmJoinRoom")?.addEventListener("click",joinRoom);$("gxmReady")?.addEventListener("click",toggleReady);$("gxmStartMatch")?.addEventListener("click",startMatch);$("gxmLeaveRoom")?.addEventListener("click",leaveRoom);
     $("gxmExit")?.addEventListener("click",()=>{if(room)leaveRoom();else{resetSolo();showPanel("gxmHome");}});
     $("gxmRoomCode")?.addEventListener("input",e=>{e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);});
-    resetSolo();
-    let savedArenaPanel="gxmHome";try{savedArenaPanel=localStorage.getItem(ARENA_PANEL_KEY)||"gxmHome";}catch(_){}
-    if(!ids.includes(savedArenaPanel)||savedArenaPanel==="quizArea")savedArenaPanel="gxmHome";
-    showPanel(savedArenaPanel);
+    resetSolo();showPanel("gxmHome");
 })();
 
 // ============================================
@@ -1515,6 +1407,12 @@ function renderProfile() {
     const metadata = currentUser.user_metadata || {};
     const displayName = metadata.display_name || "GRADE X Student";
     const avatarUrl = metadata.avatar_url || "";
+    const gxName = document.getElementById("gxSocialProfileName");
+    const gxBio = document.getElementById("gxSocialProfileBio");
+    const gxUsername = document.getElementById("gxSocialProfileUsername");
+    if (gxName) gxName.textContent = displayName;
+    if (gxBio) gxBio.textContent = "🎓 Learning • Knowledge • Growth";
+    if (gxUsername) gxUsername.textContent = "@student";
         if (avatarUrl && profileAvatarImage) {
         profileAvatarImage.src = avatarUrl;
         profileAvatarImage.hidden = false;
@@ -1571,9 +1469,11 @@ function renderProfile() {
                     currentUser.id === profileUsernameInput.dataset.userId
                 ) {
                     profileUsernameInput.value = data?.username || "";
-                    if (profileBioInput) {
-                        profileBioInput.value = data?.bio || "";
-                    }
+                    if (profileBioInput) profileBioInput.value = data?.bio || "";
+                    const gxBio = document.getElementById("gxSocialProfileBio");
+                    const gxUsername = document.getElementById("gxSocialProfileUsername");
+                    if (gxBio) gxBio.textContent = data?.bio || "🎓 Learning • Knowledge • Growth";
+                    if (gxUsername) gxUsername.textContent = data?.username ? "@" + data.username : "@student";
                 }
             })
             .catch(function (error) {
@@ -1666,10 +1566,11 @@ if (profilePictureInput) {
 
         profilePreviewUrl = URL.createObjectURL(file);
 
-        if (profileAvatarImage) {
-            profileAvatarImage.src = profilePreviewUrl;
-            profileAvatarImage.hidden = false;
-        }
+        if (profileAvatarImage) { profileAvatarImage.src = profilePreviewUrl; profileAvatarImage.hidden = false; }
+        const editPreview = document.getElementById("gxEditAvatarPreview");
+        const editFallback = document.getElementById("gxEditAvatarFallback");
+        if (editPreview) { editPreview.src = profilePreviewUrl; editPreview.hidden = false; }
+        if (editFallback) editFallback.hidden = true;
 
         if (profileAvatarFallback) {
             profileAvatarFallback.hidden = true;
@@ -1757,27 +1658,16 @@ if (saveProfileBtn) {
                     );
                 }
 
-                const storagePath =
-                    currentUser.id +
-                    "/profile_" +
-                    crypto.randomUUID() +
-                    "." +
-                    extension;
-
-                const { error: uploadError } = await db.storage
-                    .from(BUCKET_NAME)
-                    .upload(storagePath, file, {
-                        contentType: file.type,
-                        upsert: false
-                    });
-
-                if (uploadError) throw uploadError;
-
-                const { data: publicData } = db.storage
-                    .from(BUCKET_NAME)
-                    .getPublicUrl(storagePath);
-
-                avatarUrl = publicData.publicUrl;
+                const avatarUpload = new FormData();
+                avatarUpload.append("file", file);
+                avatarUpload.append("upload_preset", "gradex_social");
+                avatarUpload.append("folder", "Gradex/social/profiles");
+                const avatarResponse = await fetch("https://api.cloudinary.com/v1_1/lmzznasm/auto/upload", { method: "POST", body: avatarUpload });
+                const avatarResult = await avatarResponse.json();
+                if (!avatarResponse.ok || !avatarResult.secure_url || !/^https:\/\/res\.cloudinary\.com\/lmzznasm\//i.test(avatarResult.secure_url)) {
+                    throw new Error(avatarResult.error?.message || "Profile picture upload failed.");
+                }
+                avatarUrl = avatarResult.secure_url;
             }
 
             const { data, error } = await db.auth.updateUser({
@@ -1825,6 +1715,10 @@ if (saveProfileBtn) {
             }
 
             renderProfile();
+            const gxName = document.getElementById("gxSocialProfileName");
+            if (gxName) gxName.textContent = displayName;
+            const gxAvatar = document.getElementById("gxEditAvatarPreview");
+            if (gxAvatar && avatarUrl) { gxAvatar.src = avatarUrl; gxAvatar.hidden = false; }
 
             showMessage(
                 profileStatus,
@@ -2002,15 +1896,38 @@ if (menuBtn) {
         });
     }
 
+    function gxFeedRelativeTime(value) {
+        if (!value) return "Recently";
+        const stamp = new Date(value).getTime();
+        if (!Number.isFinite(stamp)) return "Recently";
+        const seconds = Math.max(0, Math.floor((Date.now() - stamp) / 1000));
+        if (seconds < 60) return "Just now";
+        const minutes = Math.floor(seconds / 60);
+        if (minutes < 60) return minutes + "m ago";
+        const hours = Math.floor(minutes / 60);
+        if (hours < 24) return hours + "h ago";
+        const days = Math.floor(hours / 24);
+        if (days < 7) return days + "d ago";
+        return new Date(value).toLocaleDateString();
+    }
+
+    async function gxFeedSavedIds() {
+        if (!currentUser) return [];
+        const { data, error } = await db.from("gx_saved_posts").select("post_id").eq("user_id", currentUser.id);
+        if (error) {
+            console.error("Could not load saved posts:", error);
+            return [];
+        }
+        return (data || []).map(row => String(row.post_id));
+    }
+
     async function loadGXSocialFeed() {
         feed.innerHTML = `
-            <div class="empty-feed">
-                <div class="empty-icon">💜</div>
-                <h3>Loading community...</h3>
-                <p>Please wait.</p>
-            </div>
+            <div class="gx-feed-loading-card"><span class="gx-feed-loading-mark">GX</span>
+                <h3>Loading your community</h3><p>Getting the latest posts...</p></div>
         `;
 
+        // Keep the original, already-working Supabase relationship query unchanged.
         const { data, error } = await db
             .from("social_posts")
             .select(`
@@ -2032,126 +1949,112 @@ if (menuBtn) {
         if (error) {
             console.error("Social feed error:", error);
             feed.innerHTML = `
-                <div class="empty-feed">
-                    <h3>Couldn't load posts</h3>
-                    <p>Please check your connection and try again.</p>
-                    <button type="button" id="gxRetryFeedBtn">Try Again</button>
-                </div>
-            `;
-
+                <div class="gx-feed-empty"><div class="gx-feed-empty-icon">✦</div>
+                    <h3>Couldn't load posts</h3><p>Your community feed couldn't be reached just now.</p>
+                    <button type="button" id="gxRetryFeedBtn">Try Again</button></div>`;
             const retryBtn = document.getElementById("gxRetryFeedBtn");
-            if (retryBtn) {
-                retryBtn.addEventListener("click", loadGXSocialFeed);
-            }
+            if (retryBtn) retryBtn.addEventListener("click", loadGXSocialFeed);
             return;
         }
 
         if (!data || data.length === 0) {
-            feed.innerHTML = `
-                <div class="empty-feed">
-                    <div class="empty-icon">💜</div>
-                    <h3>No posts yet</h3>
-                    <p>Be the first to share something with GRADE X students.</p>
-                </div>
-            `;
+            feed.innerHTML = `<div class="gx-feed-empty"><div class="gx-feed-empty-icon">✦</div>
+                <h3>Your community starts here</h3><p>Be the first to share something with GRADE X students.</p>
+                <button type="button" data-open-view="create">Create the first post</button></div>`;
             return;
         }
 
+        const authorIds = [...new Set(data.map(post => post.user_id).filter(Boolean))];
+        const followingIds = new Set();
+        const likedIds = new Set();
+        if (currentUser && authorIds.length) {
+            try {
+                const { data: follows } = await db.from("gx_follows")
+                    .select("following_id").eq("follower_id", currentUser.id).in("following_id", authorIds);
+                (follows || []).forEach(row => followingIds.add(row.following_id));
+            } catch (e) { console.warn("Could not load feed follow states:", e); }
+        }
+        if (currentUser) {
+            try {
+                const postIds = data.map(post => post.id);
+                const { data: likes } = await db.from("social_post_likes")
+                    .select("post_id").eq("user_id", currentUser.id).in("post_id", postIds);
+                (likes || []).forEach(row => likedIds.add(row.post_id));
+            } catch (e) { console.warn("Could not load feed like states:", e); }
+        }
+
+        const savedIds = await gxFeedSavedIds();
         feed.innerHTML = data.map(function (post) {
             const profile = post.profiles || {};
-            const author = profile.display_name ||
-                profile.full_name ||
-                "GRADE X Student";
-
-            const caption = safeText(post.caption);
+            const author = profile.display_name || profile.full_name || "GRADE X Student";
             const safeAuthor = safeText(author);
             const avatarUrl = profile.avatar_url || "";
+            const isOwnPost = !!(currentUser && currentUser.id === post.user_id);
+            const isFollowing = followingIds.has(post.user_id);
+            const isLiked = likedIds.has(post.id);
+            const isSaved = savedIds.includes(post.id);
+            const postId = safeText(post.id);
 
-            let avatar = `<div class="gx-social-avatar">👤</div>`;
+            const avatar = avatarUrl && /^https:\/\//i.test(avatarUrl)
+                ? `<img class="gx-social-avatar" src="${safeText(avatarUrl)}" alt="${safeAuthor}" loading="lazy">`
+                : `<div class="gx-social-avatar gx-social-avatar-fallback">${safeText((author.trim()[0] || "G").toUpperCase())}</div>`;
 
-            if (
-                avatarUrl &&
-                /^https:\/\//i.test(avatarUrl)
-            ) {
-                avatar = `
-                    <img
-                        class="gx-social-avatar"
-                        src="${safeText(avatarUrl)}"
-                        alt=""
-                        loading="lazy"
-                    >
-                `;
+            let media = `<div class="gx-post-media-unavailable">This media isn't available right now.</div>`;
+            if (post.media_type === "image" && /^https:\/\/res\.cloudinary\.com\/lmzznasm\//i.test(post.media_url || "")) {
+                media = `<img class="gx-social-post-media" src="${safeText(post.media_url)}" alt="Photo shared by ${safeAuthor}" loading="lazy">`;
+            } else if (post.media_type === "video" && /^https:\/\/res\.cloudinary\.com\/lmzznasm\//i.test(post.media_url || "")) {
+                media = `<video class="gx-social-post-media gx-auto-play-video" src="${safeText(post.media_url)}" autoplay playsinline webkit-playsinline muted loop preload="metadata"></video><button type="button" class="gx-video-mute-toggle is-muted" aria-label="Unmute video" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M16 9a5 5 0 0 1 0 6M19 6a9 9 0 0 1 0 12"/></svg></button>`;
             }
 
-            let media = "";
-
-            if (
-                post.media_type === "image" &&
-                /^https:\/\/res\.cloudinary\.com\/lmzznasm\//i.test(post.media_url)
-            ) {
-                media = `
-                    <img
-                        class="gx-social-post-media"
-                        src="${safeText(post.media_url)}"
-                        alt="Photo shared by ${safeAuthor}"
-                        loading="lazy"
-                    >
-                `;
-            } else if (
-                post.media_type === "video" &&
-                /^https:\/\/res\.cloudinary\.com\/lmzznasm\//i.test(post.media_url)
-            ) {
-                media = `
-                    <video
-                        class="gx-social-post-media gx-auto-play-video"
-                        src="${safeText(post.media_url)}"
-                        controls
-                        playsinline
-                        muted
-                        loop
-                        preload="metadata"
-                    ></video>
-                `;
-            } else {
-                media = `<p>Media unavailable.</p>`;
-            }
-
-            const date = post.created_at
-                ? safeText(new Date(post.created_at).toLocaleDateString())
-                : "";
+            const rawCaption = String(post.caption || "");
+            const caption = safeText(rawCaption).replace(/(^|\s)(#[a-zA-Z0-9_]+)/g, '$1<span class="gx-post-tag">$2</span>');
+            const tags = (rawCaption.match(/#[a-zA-Z0-9_]+/g) || []).map(tag => `<span>${safeText(tag)}</span>`).join("");
+            const time = gxFeedRelativeTime(post.created_at);
 
             return `
-                <article class="gx-social-post-card" data-post-id="${safeText(post.id)}">
-                    <div class="gx-social-post-author">
-                        ${avatar}
-                        <div>
-                            <strong>${safeAuthor}</strong>
-                            <small>${date}</small>
+                <article class="gx-social-post-card gx-modern-post" data-post-id="${postId}" data-author-id="${safeText(post.user_id)}">
+                    <header class="gx-modern-post-header">
+                        <div class="gx-modern-author">
+                            ${avatar}
+                            <div class="gx-modern-author-details">
+                                <strong>${safeAuthor}</strong>
+                                <small>${time} <span class="gx-meta-separator">·</span> <span class="gx-public-label"><span class="gx-public-globe">◎</span> Public</span></small>
+                            </div>
                         </div>
+                        <div class="gx-modern-post-controls">
+                            ${!isOwnPost ? `<button type="button" class="gx-modern-follow ${isFollowing ? "is-following" : ""}" data-follow-user="${safeText(post.user_id)}">${isFollowing ? "Following" : "Follow"}</button>` : ""}
+                            <button type="button" class="gx-modern-more" data-post-menu="${postId}" aria-label="More post options" aria-expanded="false">⋮</button>
+                            <div class="gx-modern-post-menu" data-menu-for="${postId}" hidden>
+                                <button type="button" data-copy-post="${postId}">Copy post link</button>
+                                <button type="button" data-hide-post="${postId}">Hide this post</button>
+                                ${isOwnPost ? `<button type="button" class="gx-danger-action" data-delete-post="${postId}">Delete post</button>` : ""}
+                            </div>
+                        </div>
+                    </header>
+                    ${caption ? `<div class="gx-modern-caption">${caption}</div>` : ""}
+                    <div class="gx-modern-media">${media}</div>
+                    <div class="gx-modern-actions">
+                        <div class="gx-modern-action-group">
+                            <button type="button" class="gx-modern-icon-btn gx-social-like-btn ${isLiked ? "is-liked" : ""}" data-post-id="${postId}" aria-label="Like post" aria-pressed="${isLiked}">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/></svg><span class="gx-social-like-count">0</span>
+                            </button>
+                            <button type="button" class="gx-modern-icon-btn gx-social-comment-btn" data-post-id="${postId}" aria-label="View comments">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/></svg><span class="gx-social-comment-count">0</span>
+                            </button>
+                            <button type="button" class="gx-modern-icon-btn gx-modern-share" data-share-post="${postId}" aria-label="Share post">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m0 0L7 8m5-5 5 5M5 13v7h14v-7"/></svg>
+                            </button>
+                        </div>
+                        <button type="button" class="gx-modern-icon-btn gx-modern-save ${isSaved ? "is-saved" : ""}" data-save-post="${postId}" aria-label="Save post" aria-pressed="${isSaved}">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4Z"/></svg>
+                        </button>
                     </div>
-
-                    ${media}
-
-                    ${caption ? `<p class="gx-social-post-caption">${caption}</p>` : ""}
-
-                    <div class="gx-social-post-actions">
-                        <button
-                            type="button"
-                            class="gx-social-like-btn"
-                            data-post-id="${safeText(post.id)}"
-                            aria-label="Like post"
-                        >♡ <span class="gx-social-like-count">0</span></button>
-
-                        <button
-                            type="button"
-                            class="gx-social-comment-btn"
-                            data-post-id="${safeText(post.id)}"
-                        >💬 <span class="gx-social-comment-count">0</span> Comments</button>
+                    <div class="gx-modern-post-details">
+                        <button type="button" class="gx-modern-view-comments gx-social-comment-btn" data-post-id="${postId}">View all <span class="gx-social-comment-count">0</span> comments</button>
+                        ${tags ? `<div class="gx-modern-tags">${tags}</div>` : ""}
+                        <div class="gx-social-comments-area gx-modern-comments" data-post-id="${postId}"></div>
                     </div>
-
-                    <div class="gx-social-comments-area" data-post-id="${safeText(post.id)}"></div>
-                </article>
-            `;
+                </article>`;
         }).join("");
 
         await loadGXSocialCounts();
@@ -2182,7 +2085,22 @@ if (menuBtn) {
         });
 
         videos.forEach((video) => {
+            const mediaWrap = video.closest(".gx-modern-media");
+            const muteButton = mediaWrap && mediaWrap.querySelector(".gx-video-mute-toggle");
+            video.controls = false;
             video.muted = true;
+            video.playsInline = true;
+            video.loop = true;
+            if (muteButton) {
+                muteButton.onclick = (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    video.muted = !video.muted;
+                    muteButton.classList.toggle("is-muted", video.muted);
+                    muteButton.setAttribute("aria-pressed", String(!video.muted));
+                    muteButton.setAttribute("aria-label", video.muted ? "Unmute video" : "Mute video");
+                };
+            }
             gxSocialVideoObserver.observe(video);
         });
     }
@@ -2204,16 +2122,128 @@ if (menuBtn) {
                 .eq("post_id", postId);
 
             if (!likeError) {
-                const el = card.querySelector(".gx-social-like-count");
-                if (el) el.textContent = likes ?? 0;
+                card.querySelectorAll(".gx-social-like-count").forEach(el => { el.textContent = likes ?? 0; });
             }
 
             if (!commentError) {
-                const el = card.querySelector(".gx-social-comment-count");
-                if (el) el.textContent = comments ?? 0;
+                card.querySelectorAll(".gx-social-comment-count").forEach(el => { el.textContent = comments ?? 0; });
             }
         }
     }
+
+    feed.addEventListener("click", async function (event) {
+        const more = event.target.closest("[data-post-menu]");
+        if (more) {
+            const menu = feed.querySelector('[data-menu-for="' + more.dataset.postMenu + '"]');
+            if (menu) {
+                const opening = menu.hidden;
+                feed.querySelectorAll(".gx-modern-post-menu").forEach(item => item.hidden = true);
+                menu.hidden = !opening;
+                more.setAttribute("aria-expanded", String(opening));
+            }
+            return;
+        }
+
+        const copy = event.target.closest("[data-copy-post]");
+        if (copy) {
+            const url = new URL(window.location.href);
+            url.hash = "post-" + copy.dataset.copyPost;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(url.toString());
+                else {
+                    const field = document.createElement("textarea"); field.value = url.toString();
+                    document.body.appendChild(field); field.select(); document.execCommand("copy"); field.remove();
+                }
+                copy.textContent = "Link copied";
+            } catch (_) { alert("Couldn't copy the post link on this device."); }
+            return;
+        }
+
+        const hide = event.target.closest("[data-hide-post]");
+        if (hide) {
+            const card = hide.closest(".gx-modern-post");
+            if (card) card.remove();
+            return;
+        }
+
+        const deletePost = event.target.closest("[data-delete-post]");
+        if (deletePost) {
+            if (!currentUser || !confirm("Delete this post? This cannot be undone.")) return;
+            const id = deletePost.dataset.deletePost;
+            deletePost.disabled = true;
+            try {
+                const { error } = await db.from("social_posts").delete().eq("id", id).eq("user_id", currentUser.id);
+                if (error) throw error;
+                const card = deletePost.closest(".gx-modern-post");
+                if (card) card.remove();
+                if (typeof loadGXProfilePosts === "function") loadGXProfilePosts();
+            } catch (error) {
+                console.error("Delete post failed:", error);
+                alert("Couldn't delete this post: " + error.message);
+                deletePost.disabled = false;
+            }
+            return;
+        }
+
+        const follow = event.target.closest(".gx-modern-follow");
+        if (follow) {
+            if (!currentUser) { alert("Please sign in to follow students."); return; }
+            const targetId = follow.dataset.followUser;
+            if (!targetId || targetId === currentUser.id) return;
+            const wasFollowing = follow.classList.contains("is-following");
+            follow.disabled = true;
+            try {
+                const result = wasFollowing
+                    ? await db.from("gx_follows").delete().eq("follower_id", currentUser.id).eq("following_id", targetId)
+                    : await db.from("gx_follows").insert({ follower_id: currentUser.id, following_id: targetId });
+                if (result.error) throw result.error;
+                follow.classList.toggle("is-following", !wasFollowing);
+                follow.textContent = wasFollowing ? "Follow" : "Following";
+            } catch (error) {
+                console.error("Feed follow action failed:", error);
+                alert("Couldn't update follow status. Please try again.");
+            } finally { follow.disabled = false; }
+            return;
+        }
+
+        const save = event.target.closest("[data-save-post]");
+        if (save) {
+            if (!currentUser) { alert("Please sign in to save posts."); return; }
+            const id = save.dataset.savePost;
+            const wasSaved = save.getAttribute("aria-pressed") === "true";
+            save.disabled = true;
+            try {
+                if (wasSaved) {
+                    const { error } = await db.from("gx_saved_posts").delete().eq("user_id", currentUser.id).eq("post_id", id);
+                    if (error) throw error;
+                } else {
+                    const { error } = await db.from("gx_saved_posts").upsert({ user_id: currentUser.id, post_id: id }, { onConflict: "user_id,post_id", ignoreDuplicates: true });
+                    if (error) throw error;
+                }
+                const nowSaved = !wasSaved;
+                save.classList.toggle("is-saved", nowSaved);
+                save.setAttribute("aria-pressed", String(nowSaved));
+            } catch (error) {
+                console.error("Save post failed:", error);
+                alert("Couldn't update Saved posts. Run the supplied SQL and try again.");
+            } finally { save.disabled = false; }
+            return;
+        }
+
+        const share = event.target.closest("[data-share-post]");
+        if (share) {
+            const card = share.closest(".gx-modern-post");
+            const url = new URL(window.location.href);
+            url.hash = "post-" + share.dataset.sharePost;
+            const shareData = { title: "GRADE X post", text: card?.querySelector(".gx-modern-caption")?.innerText || "Check out this post on GRADE X.", url: url.toString() };
+            try {
+                if (navigator.share) await navigator.share(shareData);
+                else if (navigator.clipboard) { await navigator.clipboard.writeText(url.toString()); alert("Post link copied. Share it with your friends!"); }
+                else alert("Sharing isn't supported on this device.");
+            } catch (error) { if (error.name !== "AbortError") console.error("Share failed:", error); }
+            return;
+        }
+    });
 
     feed.addEventListener("click", async function (event) {
         const button = event.target.closest(".gx-social-like-btn");
@@ -2256,6 +2286,9 @@ if (menuBtn) {
                 if (error) throw error;
             }
 
+            const likedNow = !existing;
+            button.classList.toggle("is-liked", likedNow);
+            button.setAttribute("aria-pressed", String(likedNow));
             await loadGXSocialCounts();
         } catch (error) {
             console.error("Like error:", error);
@@ -2563,84 +2596,295 @@ if (menuBtn) {
    GRADE X — LOAD MY PROFILE POSTS
 ========================================== */
 
+const gxProfileState = { tab: "posts", posts: [], saved: [] };
+
 async function loadGXProfilePosts() {
     const grid = document.getElementById("gxProfilePostsGrid");
     const postCount = document.getElementById("gxProfilePostCount");
-
     if (!grid || !currentUser) return;
-
-    grid.innerHTML = '<div class="empty-feed"><p>Loading your posts...</p></div>';
-
-    const { data, error } = await db
-        .from("social_posts")
-        .select("id, media_url, media_type, caption, created_at")
-        .eq("user_id", currentUser.id)
-        .order("created_at", { ascending: false });
-
-    if (error) {
-        console.error("Could not load profile posts:", error);
-        grid.innerHTML = '<div class="empty-feed"><p>Could not load your posts. Please try again.</p></div>';
-        return;
-    }
-
-    if (postCount) {
-        postCount.textContent = data.length;
-    }
-
-    if (!data.length) {
-        grid.innerHTML = '<div class="empty-feed"><p>You have not shared any posts yet.</p></div>';
-        return;
-    }
-
-    grid.innerHTML = data.map(function(post) {
-        const mediaUrl = String(post.media_url || "");
-        const safeUrl = mediaUrl.startsWith("https://res.cloudinary.com/lmzznasm/")
-            ? mediaUrl
-            : "";
-
-        if (!safeUrl) return "";
-
-        const isVideo = post.media_type === "video";
-
-        return `
-            <div class="gx-profile-post-item" data-post-id="${post.id}">
-                ${
-                    isVideo
-                        ? `<video
-                               src="${safeUrl}"
-                               muted
-                               playsinline
-                               preload="auto"
-                               controls
-                               style="width:100%;height:100%;object-fit:cover;background:#111;"
-                           ></video>`
-                        : `<img src="${safeUrl}" alt="Your post" loading="lazy">`
-                }
-            </div>
-        `;
-    }).join("");
-
-    if (!grid.innerHTML.trim()) {
-        grid.innerHTML = '<div class="empty-feed"><p>No displayable posts found.</p></div>';
+    grid.innerHTML = '<div class="gx-profile-empty">Loading posts...</div>';
+    try {
+        const { data: ownPosts, error: ownError } = await db.from("social_posts")
+            .select("id,user_id,media_url,media_type,caption,created_at")
+            .eq("user_id", currentUser.id).order("created_at", { ascending: false });
+        if (ownError) throw ownError;
+        gxProfileState.posts = ownPosts || [];
+        if (postCount) postCount.textContent = gxProfileState.posts.length;
+        const { data: savedRows, error: savedError } = await db.from("gx_saved_posts")
+            .select("post_id").eq("user_id", currentUser.id);
+        if (savedError) throw savedError;
+        const savedIds = (savedRows || []).map(row => row.post_id);
+        if (savedIds.length) {
+            const { data: savedPosts, error: savedPostsError } = await db.from("social_posts")
+                .select("id,user_id,media_url,media_type,caption,created_at")
+                .in("id", savedIds).order("created_at", { ascending: false });
+            if (savedPostsError) throw savedPostsError;
+            gxProfileState.saved = savedPosts || [];
+        } else gxProfileState.saved = [];
+        gxRenderProfileGrid();
+    } catch (error) {
+        console.error("Profile posts load error:", error);
+        grid.innerHTML = '<div class="gx-profile-empty">Could not load profile content. Check the Saved Posts SQL and try again.</div>';
     }
 }
 
-(function setupGXProfilePostsLoader() {
-    const profile = document.getElementById("gxProfileView");
+function gxRenderProfileGrid() {
+    const grid = document.getElementById("gxProfilePostsGrid");
+    if (!grid) return;
+    let posts = gxProfileState.tab === "saved" ? gxProfileState.saved : gxProfileState.posts;
+    if (gxProfileState.tab === "media") posts = gxProfileState.posts.filter(p => p.media_type === "image" || p.media_type === "video");
+    if (!posts.length) {
+        grid.innerHTML = `<div class="gx-profile-empty">${gxProfileState.tab === "saved" ? "Posts you save will appear here." : "You have not shared any posts yet."}</div>`;
+        return;
+    }
+    grid.innerHTML = posts.map(post => {
+        const url = String(post.media_url || "");
+        if (!/^https:\/\/res\.cloudinary\.com\/lmzznasm\//i.test(url)) return "";
+        const video = post.media_type === "video";
+        const own = post.user_id === currentUser.id;
+        // Cloudinary can generate a real still-image cover from the first video frame.
+        const videoCover = video
+            ? url.replace("/video/upload/", "/video/upload/so_0,f_jpg/")
+                 .replace(/\.(mp4|webm|mov|m4v)(\?.*)?$/i, ".jpg")
+            : url;
+        const cover = safeText(videoCover);
+        return `<button type="button" class="gx-profile-post-item" data-profile-open-post="${safeText(post.id)}" aria-label="Open post">${video ? `<img class="gx-profile-post-cover" src="${cover}" alt="Video cover" loading="lazy"><span class="gx-grid-media-mark">▷</span>` : `<img class="gx-profile-post-cover" src="${cover}" alt="Post" loading="lazy">`}${own ? `<span class="gx-grid-own-mark">⋮</span>` : ""}</button>`;
+    }).join("");
+}
 
+const gxProfileViewerState = { postId: null, list: [], index: 0 };
+
+async function gxOpenProfilePost(postId) {
+    const viewer = document.getElementById("gxProfilePostViewer");
+    const content = document.getElementById("gxProfilePostViewerContent");
+    if (!viewer || !content) return;
+    const list = gxProfileState.tab === "saved" ? gxProfileState.saved : gxProfileState.posts;
+    const index = list.findIndex(p => String(p.id) === String(postId));
+    if (index < 0) return;
+    gxProfileViewerState.list = list;
+    gxProfileViewerState.index = index;
+    gxProfileViewerState.postId = String(postId);
+    viewer.hidden = false;
+    document.body.classList.add("gx-profile-viewer-open");
+    await gxRenderProfilePostViewer();
+}
+
+async function gxRenderProfilePostViewer() {
+    const content = document.getElementById("gxProfilePostViewerContent");
+    if (!content) return;
+    const post = gxProfileViewerState.list[gxProfileViewerState.index];
+    if (!post) return;
+    gxProfileViewerState.postId = String(post.id);
+    const own = !!currentUser && post.user_id === currentUser.id;
+    const mediaUrl = String(post.media_url || "");
+    if (!/^https:\/\/res\.cloudinary\.com\/lmzznasm\//i.test(mediaUrl)) {
+        content.innerHTML = '<div class="gx-ig-viewer-error">This post media is unavailable.</div>';
+        return;
+    }
+    const [{ data: profile }, { count: likes }, { count: comments }, { data: myLike }, { data: saved }] = await Promise.all([
+        db.from("profiles").select("id,display_name,full_name,avatar_url").eq("id", post.user_id).maybeSingle(),
+        db.from("social_post_likes").select("*", { count: "exact", head: true }).eq("post_id", post.id),
+        db.from("social_post_comments").select("*", { count: "exact", head: true }).eq("post_id", post.id),
+        currentUser ? db.from("social_post_likes").select("post_id").eq("post_id", post.id).eq("user_id", currentUser.id).maybeSingle() : Promise.resolve({data:null}),
+        currentUser ? db.from("gx_saved_posts").select("post_id").eq("post_id", post.id).eq("user_id", currentUser.id).maybeSingle() : Promise.resolve({data:null})
+    ]);
+    const author = profile?.display_name || profile?.full_name || "GRADE X Student";
+    const avatar = profile?.avatar_url && /^https:\/\//i.test(profile.avatar_url)
+        ? `<img class="gx-ig-viewer-avatar" src="${safeText(profile.avatar_url)}" alt="">`
+        : `<span class="gx-ig-viewer-avatar gx-ig-viewer-avatar-fallback">${safeText((author[0] || "G").toUpperCase())}</span>`;
+    const media = post.media_type === "video"
+        ? `<video class="gx-ig-viewer-media" src="${safeText(mediaUrl)}" controls playsinline autoplay></video>`
+        : `<img class="gx-ig-viewer-media" src="${safeText(mediaUrl)}" alt="Post by ${safeText(author)}">`;
+    const liked = !!myLike;
+    const isSaved = !!saved;
+    const previousDisabled = gxProfileViewerState.index <= 0;
+    const nextDisabled = gxProfileViewerState.index >= gxProfileViewerState.list.length - 1;
+    content.innerHTML = `
+      <article class="gx-ig-post-view">
+        <header class="gx-ig-view-head">
+          <div class="gx-ig-view-author">${avatar}<div><strong>${safeText(author)}</strong><small>${(post.created_at ? new Date(post.created_at).toLocaleString() : "Recently")} · Public</small></div></div>
+          <div class="gx-ig-view-menu-wrap">
+            <button type="button" class="gx-ig-view-more" data-viewer-more aria-label="Post options">⋮</button>
+            <div class="gx-ig-view-menu" data-viewer-menu hidden>
+              <button type="button" data-viewer-copy>Copy post link</button>
+              ${own ? `<button type="button" class="is-danger" data-viewer-delete>Delete post</button>` : ""}
+            </div>
+          </div>
+        </header>
+        <div class="gx-ig-view-media-wrap">${media}</div>
+        <div class="gx-ig-view-actions">
+          <div>
+            <button type="button" class="gx-ig-view-icon gx-ig-view-like ${liked ? "is-liked" : ""}" data-viewer-like aria-label="Like post" aria-pressed="${liked}">♡</button>
+            <button type="button" class="gx-ig-view-icon" data-viewer-focus-comment aria-label="Comment">♧</button>
+            <button type="button" class="gx-ig-view-icon" data-viewer-share aria-label="Share">➤</button>
+          </div>
+          <button type="button" class="gx-ig-view-icon gx-ig-view-save ${isSaved ? "is-saved" : ""}" data-viewer-save aria-label="Save post" aria-pressed="${isSaved}">▱</button>
+        </div>
+        <div class="gx-ig-view-details">
+          <strong data-viewer-like-count>${likes ?? 0} likes</strong>
+          ${post.caption ? `<p class="gx-ig-view-caption"><b>${safeText(author)}</b> ${safeText(post.caption)}</p>` : ""}
+          <div class="gx-ig-view-comments-title">Comments (${comments ?? 0})</div>
+          <div class="gx-ig-view-comments" data-viewer-comments>Loading comments…</div>
+          ${currentUser ? `<form class="gx-ig-view-comment-form" data-viewer-comment-form><input name="comment" maxlength="2000" placeholder="Add a comment…" required><button type="submit">Post</button></form>` : `<p class="gx-ig-view-signin">Sign in to comment.</p>`}
+        </div>
+        <footer class="gx-ig-view-navigation"><button type="button" data-viewer-prev ${previousDisabled ? "disabled" : ""}>‹ Previous</button><span>${gxProfileViewerState.index + 1} / ${gxProfileViewerState.list.length}</span><button type="button" data-viewer-next ${nextDisabled ? "disabled" : ""}>Next ›</button></footer>
+      </article>`;
+    await gxLoadProfileViewerComments(post.id);
+}
+
+async function gxLoadProfileViewerComments(postId) {
+    const area = document.querySelector("[data-viewer-comments]");
+    if (!area) return;
+    const { data, error } = await db.from("social_post_comments")
+        .select("id,user_id,content,created_at").eq("post_id", postId).order("created_at", { ascending: true });
+    if (error) { area.textContent = "Couldn't load comments."; return; }
+    const ids = [...new Set((data || []).map(c => c.user_id).filter(Boolean))];
+    let profiles = [];
+    if (ids.length) {
+        const result = await db.from("profiles").select("id,display_name,full_name,avatar_url").in("id", ids);
+        profiles = result.data || [];
+    }
+    const byId = Object.fromEntries(profiles.map(p => [p.id, p]));
+    area.innerHTML = (data || []).length ? data.map(c => {
+        const author = byId[c.user_id]?.display_name || byId[c.user_id]?.full_name || "GRADE X Student";
+        return `<div class="gx-ig-view-comment"><strong>${safeText(author)}</strong><span>${safeText(c.content)}</span></div>`;
+    }).join("") : '<p class="gx-ig-view-no-comments">No comments yet. Start the conversation.</p>';
+}
+
+function gxCloseProfilePostViewer() {
+    const viewer = document.getElementById("gxProfilePostViewer");
+    if (viewer) viewer.hidden = true;
+    document.body.classList.remove("gx-profile-viewer-open");
+}
+
+(function setupGXProfileExperience() {
+    const profile = document.getElementById("viewProfile");
     if (!profile) return;
-
-    const observer = new MutationObserver(function() {
+    const observer = new MutationObserver(() => {
         if (!profile.hidden && currentUser) {
+            renderProfile();
             loadGXProfilePosts();
         }
     });
-
-    observer.observe(profile, {
-        attributes: true,
-        attributeFilter: ["hidden", "class", "style"]
+    observer.observe(profile, { attributes: true, attributeFilter: ["hidden", "class", "style"] });
+    document.getElementById("gxProfileOptionsBtn")?.addEventListener("click", () => switchTab("accountOptions"));
+    document.querySelector("[data-open-profile-create]")?.addEventListener("click", () => {
+        const modal = document.getElementById("gxCreatePostModal");
+        if (modal) modal.hidden = false;
+        else switchTab("home");
+    });
+    document.querySelectorAll("[data-profile-tab]").forEach(button => button.addEventListener("click", () => {
+        gxProfileState.tab = button.dataset.profileTab;
+        document.querySelectorAll("[data-profile-tab]").forEach(item => {
+            const active = item === button;
+            item.classList.toggle("active", active);
+            item.setAttribute("aria-selected", String(active));
+        });
+        gxRenderProfileGrid();
+    }));
+    document.getElementById("gxProfilePostsGrid")?.addEventListener("click", event => {
+        const tile = event.target.closest("[data-profile-open-post]");
+        if (tile) gxOpenProfilePost(tile.dataset.profileOpenPost);
+    });
+    document.getElementById("gxProfilePostViewerClose")?.addEventListener("click", gxCloseProfilePostViewer);
+    document.addEventListener("keydown", event => { if (event.key === "Escape") gxCloseProfilePostViewer(); });
+    document.getElementById("gxProfilePostViewer")?.addEventListener("click", async event => {
+        const target = event.target;
+        const post = gxProfileViewerState.list[gxProfileViewerState.index];
+        if (target.closest("[data-viewer-more]")) {
+            const menu = document.querySelector("[data-viewer-menu]");
+            if (menu) menu.hidden = !menu.hidden;
+            return;
+        }
+        if (target.closest("[data-viewer-copy]")) {
+            const url = new URL(window.location.href); url.hash = "post-" + post.id;
+            try { await navigator.clipboard.writeText(url.toString()); alert("Post link copied."); } catch (_) { alert("Couldn't copy the post link."); }
+            return;
+        }
+        if (target.closest("[data-viewer-delete]")) {
+            if (!currentUser || post.user_id !== currentUser.id || !confirm("Delete this post? This cannot be undone.")) return;
+            const button = target.closest("[data-viewer-delete]"); button.disabled = true;
+            try {
+                const { error } = await db.from("social_posts").delete().eq("id", post.id).eq("user_id", currentUser.id);
+                if (error) throw error;
+                gxCloseProfilePostViewer(); await loadGXProfilePosts();
+                if (typeof loadGXSocialFeed === "function") await loadGXSocialFeed();
+            } catch (error) { alert("Could not delete post: " + error.message); button.disabled = false; }
+            return;
+        }
+        if (target.closest("[data-viewer-prev]") && gxProfileViewerState.index > 0) { gxProfileViewerState.index--; await gxRenderProfilePostViewer(); return; }
+        if (target.closest("[data-viewer-next]") && gxProfileViewerState.index < gxProfileViewerState.list.length - 1) { gxProfileViewerState.index++; await gxRenderProfilePostViewer(); return; }
+        if (target.closest("[data-viewer-focus-comment]")) { document.querySelector("[data-viewer-comment-form] input")?.focus(); return; }
+        if (target.closest("[data-viewer-like]")) {
+            if (!currentUser) { alert("Please sign in to like posts."); return; }
+            const button = target.closest("[data-viewer-like]"); button.disabled = true;
+            try {
+                const { data: existing, error: checkError } = await db.from("social_post_likes").select("post_id").eq("post_id", post.id).eq("user_id", currentUser.id).maybeSingle();
+                if (checkError) throw checkError;
+                const result = existing ? await db.from("social_post_likes").delete().eq("post_id", post.id).eq("user_id", currentUser.id) : await db.from("social_post_likes").insert({post_id:post.id,user_id:currentUser.id});
+                if (result.error) throw result.error;
+                await gxRenderProfilePostViewer();
+            } catch (error) { alert("Couldn't update your like: " + error.message); }
+            finally { button.disabled = false; }
+            return;
+        }
+        if (target.closest("[data-viewer-save]")) {
+            if (!currentUser) { alert("Please sign in to save posts."); return; }
+            const button = target.closest("[data-viewer-save]"); button.disabled = true;
+            try {
+                const { data: existing, error: checkError } = await db.from("gx_saved_posts").select("post_id").eq("post_id", post.id).eq("user_id", currentUser.id).maybeSingle();
+                if (checkError) throw checkError;
+                const result = existing ? await db.from("gx_saved_posts").delete().eq("post_id", post.id).eq("user_id", currentUser.id) : await db.from("gx_saved_posts").upsert({user_id:currentUser.id,post_id:post.id},{onConflict:"user_id,post_id",ignoreDuplicates:true});
+                if (result.error) throw result.error;
+                await loadGXProfilePosts(); await gxRenderProfilePostViewer();
+            } catch (error) { alert("Couldn't update Saved posts: " + error.message); }
+            finally { button.disabled = false; }
+            return;
+        }
+        if (target.closest("[data-viewer-share]")) {
+            const url = new URL(window.location.href); url.hash = "post-" + post.id;
+            try { if (navigator.share) await navigator.share({title:"GRADE X post",text:post.caption || "Check out this post on GRADE X",url:url.toString()}); else { await navigator.clipboard.writeText(url.toString()); alert("Post link copied."); } } catch (error) { if (error.name !== "AbortError") alert("Sharing isn't available right now."); }
+        }
+    });
+    document.getElementById("gxProfilePostViewer")?.addEventListener("submit", async event => {
+        const form = event.target.closest("[data-viewer-comment-form]"); if (!form) return;
+        event.preventDefault();
+        const post = gxProfileViewerState.list[gxProfileViewerState.index];
+        const input = form.querySelector("input[name=comment]"); const content = input.value.trim(); if (!content || !currentUser) return;
+        const send = form.querySelector("button"); send.disabled = true;
+        try {
+            const { error } = await db.from("social_post_comments").insert({post_id:post.id,user_id:currentUser.id,content});
+            if (error) throw error;
+            input.value = ""; await gxRenderProfilePostViewer();
+        } catch (error) { alert("Couldn't post your comment: " + error.message); }
+        finally { send.disabled = false; }
+    });
+    document.querySelectorAll("[data-setting-page]").forEach(button => button.addEventListener("click", () => gxOpenSettingDetail(button.dataset.settingPage)));
+    document.getElementById("gxSettingBackBtn")?.addEventListener("click", () => switchTab("accountOptions"));
+    document.getElementById("gxProfileLogoutBtn")?.addEventListener("click", async () => {
+        if (!confirm("Log out of GRADE X?")) return;
+        const { error } = await db.auth.signOut();
+        if (error) alert("Could not log out: " + error.message);
     });
 })();
+
+function gxOpenSettingDetail(key) {
+    const configs = {
+        "settings-privacy": ["Settings and Privacy", "Manage your GRADE X experience, privacy and account preferences."],
+        privacy: ["Privacy Settings", "Privacy controls will let you manage who can see your profile and posts. Your posts currently follow the visibility rules configured by GRADE X."],
+        account: ["Account Settings", "Manage your display name, username, profile details and sign-in account. Use Edit Profile to update your public profile."],
+        notifications: ["Notifications", "Notification preferences will be connected here as GRADE X notifications are enabled."],
+        "two-factor": ["Two-Factor Authentication", "Two-step verification adds an extra sign-in check. This screen is reserved for Supabase Auth MFA enrollment and verification; it is not enabled just by opening this page."],
+        payments: ["Payments and Wallet", "Your GRADE X Wallet and payment-related features are managed from the Wallet section."],
+        help: ["Help Center", "Need help? Contact the GRADE X support team through the official support channel."],
+        about: ["About GRADE X", "GRADE X Arena — The Millionaire Challenge. Learn, compete and grow."],
+        terms: ["Terms and Conditions", "Use GRADE X respectfully. Do not upload content you do not own or have permission to share. Community and account terms will be published here." ]
+    };
+    const item = configs[key] || ["Settings", "This setting is not available yet."];
+    document.getElementById("gxSettingDetailTitle").textContent = item[0];
+    document.getElementById("gxSettingDetailBody").innerHTML = `<p>${safeText(item[1])}</p>${key === "account" ? `<button class="gx-profile-edit-btn" onclick="switchTab('profileSettings')">Edit Profile</button>` : ""}${key === "payments" ? `<button class="gx-profile-edit-btn" onclick="switchTab('wallet')">Open Wallet</button>` : ""}`;
+    switchTab("settingDetail");
+}
 
 /* ==========================================
    GRADE X ARENA — PRIVATE MESSAGING
