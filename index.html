@@ -524,41 +524,83 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
 
     <!-- 2. LIBRARY VIEW -->
     <section id="viewLibrary" class="ig-view" hidden>
-      <div class="ig-page-container">
-        <h2 class="ig-section-title">📚 GRADE X Library</h2>
-        <p class="ig-section-desc">Discover and share study materials.</p>
-        
-        <div class="ig-card">
-          <h3>📤 Upload PDF Material</h3>
-          <form id="uploadForm" style="display: grid; gap: 10px; margin-top: 10px;">
-            <input id="pdfTitle" type="text" placeholder="Document title (e.g. Physics Note)" required style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:#15072b; color:#fff;">
-            <select id="pdfSubject" required style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:#15072b; color:#fff;">
-              <option value="">Choose subject</option>
-              <option>Mathematics</option><option>Physics</option><option>Chemistry</option><option>Biology</option><option>Petroleum Engineering</option><option>Other</option>
-            </select>
-            <textarea id="pdfDescription" placeholder="Description..." style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:#15072b; color:#fff; min-height:60px;"></textarea>
-            <input id="pdfFile" type="file" accept="application/pdf,.pdf" required style="font-size:12px;">
-            <button id="uploadBtn" type="submit" class="ig-btn-primary">Upload to Library</button>
-          </form>
-          <p id="uploadStatus" class="status-message" role="status" aria-live="polite"></p>
-        </div>
+      <div class="ig-page-container gx-library-page">
+        <h2 class="ig-section-title">GRADE X Library</h2>
+        <p class="ig-section-desc">Discover, read and publish learning materials and stories.</p>
 
-        <div class="ig-card">
-          <h3>Explore Materials</h3>
-          <input id="searchPDF" type="search" placeholder="Search documents or subjects..." style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:#15072b; margin-top:8px; color:#fff;">
-          <div id="pdfList" style="margin-top: 12px;">
-            <p style="color: var(--text-muted); text-align: center; padding: 20px;">Loading library documents...</p>
-          </div>
-        </div>
+        <section class="gx-continue-section" id="gxContinueSection" hidden>
+          <div class="gx-library-section-heading"><div><h3>Continue Reading</h3><p>Pick up exactly where you stopped.</p></div></div>
+          <div id="gxContinueReadingList" class="gx-continue-list"></div>
+        </section>
 
-        <div id="pdfReader" class="ig-card" hidden>
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <h3 id="readerTitle">Reader</h3>
-            <button id="closeReader" class="ig-btn-secondary" style="width:auto; padding:4px 10px;">Close</button>
+        <nav class="gx-library-tabs" aria-label="Library categories">
+          <button type="button" class="active" data-library-tab="books">Books</button>
+          <button type="button" data-library-tab="past_questions">Past Questions</button>
+          <button type="button" data-library-tab="novels">Novels</button>
+          <button type="button" data-library-tab="fiction">Written Fiction</button>
+        </nav>
+
+        <section class="ig-card gx-library-publish-card">
+          <button type="button" class="gx-library-publish-toggle" id="gxTogglePublish" aria-expanded="false">
+            <span><b>＋ Publish to Library</b><small>Share a book, past question, novel or your own story.</small></span><span>⌄</span>
+          </button>
+          <div id="gxLibraryPublishPanel" hidden>
+            <div class="gx-publish-subtabs">
+              <button type="button" class="active" data-publish-kind="book">Book</button>
+              <button type="button" data-publish-kind="past_questions">Past Question</button>
+              <button type="button" data-publish-kind="novels">Novel</button>
+              <button type="button" data-publish-kind="fiction">Write Fiction</button>
+            </div>
+            <form id="gxBookPublishForm" class="gx-publish-form">
+              <input id="gxBookTitle" required maxlength="180" placeholder="Book title">
+              <input id="gxBookSubject" required maxlength="100" placeholder="Subject">
+              <textarea id="gxBookDescription" maxlength="2000" placeholder="Description"></textarea>
+              <label>PDF file <input id="gxBookPdf" type="file" accept="application/pdf,.pdf" required></label>
+              <label>Custom cover (optional) <input id="gxBookCover" type="file" accept="image/*"></label>
+              <button class="ig-btn-primary" type="submit">Publish Book</button><p id="gxBookStatus" class="status-message"></p>
+            </form>
+            <form id="gxResourcePublishForm" class="gx-publish-form" hidden>
+              <input id="gxResourceTitle" required maxlength="180" placeholder="Title">
+              <input id="gxResourceSubject" maxlength="100" placeholder="Subject or genre">
+              <textarea id="gxResourceDescription" maxlength="2000" placeholder="Description"></textarea>
+              <label>Material file (PDF or image) <input id="gxResourceFile" type="file" accept="application/pdf,.pdf,image/*" multiple required></label>
+              <label>Custom cover (optional) <input id="gxResourceCover" type="file" accept="image/*"></label>
+              <button class="ig-btn-primary" type="submit">Publish Material</button><p id="gxResourceStatus" class="status-message"></p>
+            </form>
+            <form id="gxFictionPublishForm" class="gx-publish-form" hidden>
+              <input id="gxFictionTitle" required maxlength="180" placeholder="Story title">
+              <input id="gxFictionGenre" maxlength="100" placeholder="Genre (e.g. Adventure, Romance)">
+              <textarea id="gxFictionDescription" maxlength="2000" placeholder="Story description"></textarea>
+              <label>Story cover (optional) <input id="gxFictionCover" type="file" accept="image/*"></label>
+              <input id="gxFictionChapterTitle" maxlength="180" placeholder="Chapter 1 title" value="Chapter 1">
+              <textarea id="gxFictionBody" required minlength="20" placeholder="Start writing your story..." rows="10"></textarea>
+              <div class="gx-draft-actions"><button type="button" class="ig-btn-secondary" id="gxSaveFictionDraft">Save Draft</button><button class="ig-btn-primary" type="submit">Publish Story</button></div>
+              <p id="gxFictionStatus" class="status-message"></p>
+            </form>
+            <div class="gx-my-drafts" id="gxMyFictionDrafts"></div>
           </div>
-          <div id="readerPages"></div>
-        </div>
+        </section>
+
+        <div class="gx-library-search-wrap"><input id="gxLibrarySearch" type="search" placeholder="Search this category..."></div>
+        <div id="gxLibraryItems" class="gx-library-grid"><div class="empty-state">Loading Library...</div></div>
       </div>
+    </section>
+
+    <!-- Full-screen GRADE X reader -->
+    <section id="gxReaderPage" class="gx-reader-page" hidden aria-label="GRADE X Reader">
+      <header class="gx-reader-header">
+        <button type="button" id="gxReaderBack" aria-label="Back">←</button>
+        <div><strong id="gxReaderTitle">Reading</strong><small id="gxReaderMeta">GRADE X Reader</small></div>
+        <button type="button" id="gxReaderClose" aria-label="Close reader">×</button>
+      </header>
+      <div class="gx-reader-toolbar">
+        <button type="button" id="gxReaderPrev">Previous</button>
+        <span id="gxReaderPageLabel">Page 1</span>
+        <button type="button" id="gxReaderNext">Next</button>
+        <button type="button" id="gxReaderZoomOut" aria-label="Zoom out">−</button>
+        <button type="button" id="gxReaderZoomIn" aria-label="Zoom in">＋</button>
+      </div>
+      <div id="gxReaderContent" class="gx-reader-content"><p>Loading document…</p></div>
     </section>
 
     <!-- 3. GRADE BOT VIEW -->
@@ -732,6 +774,7 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
         <button type="button" class="active" data-profile-tab="posts" role="tab" aria-selected="true">▦ <span>Posts</span></button>
         <button type="button" data-profile-tab="saved" role="tab" aria-selected="false">♧ <span>Saved</span></button>
         <button type="button" data-profile-tab="media" role="tab" aria-selected="false">▷ <span>Media</span></button>
+        <button type="button" data-profile-tab="books" role="tab" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4.8A2.8 2.8 0 0 1 8.8 2H20v18H8.8A2.8 2.8 0 0 0 6 22z"/><path d="M6 4.8V22M10 6h6"/></svg> <span>Books</span></button>
       </div>
       <div class="gx-profile-posts-grid" id="gxProfilePostsGrid"><div class="gx-profile-empty">Your posts will appear here.</div></div>
     </section>
@@ -775,46 +818,55 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
       <div id="gxProfilePostViewerContent"></div>
     </div>
 
-    <!-- MESSAGES VIEW (Instagram style) -->
-    <section id="viewMessages" class="ig-view" hidden>
-      <div id="igInbox" class="ig-screen" style="display:flex; flex-direction:column; min-height:80vh;">
-        <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border-color);">
-          <button onclick="switchTab('home')" style="font-size: 18px; color:#fff;">←</button>
-          <h2 style="font-size: 16px; font-weight: 700; margin:0;">Messages</h2>
-          <span></span>
+    <!-- GRADE X MESSAGES -->
+    <section id="viewMessages" class="ig-view gx-messages-view" hidden>
+      <div id="igInbox" class="gx-dm-inbox">
+        <header class="gx-dm-inbox-header">
+          <div class="gx-dm-brand-mark" aria-label="GRADE X Arena"><span>GRADE</span><b>X</b></div>
+          <div class="gx-dm-header-actions">
+            <button class="gx-dm-icon-btn" id="gxDMCompose" type="button" aria-label="Find students" title="Find students">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>
+            </button>
+            <button class="gx-dm-icon-btn" id="gxDMSearchToggle" type="button" aria-label="Search students" title="Search students">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="7.2"/><path d="m16.2 16.2 4.3 4.3"/></svg>
+            </button>
+          </div>
+        </header>
+        <div class="gx-dm-title-row"><div><h2>Messages</h2><p>Your conversations, all in one place.</p></div></div>
+        <div class="gx-dm-search-wrap" id="gxDMSearchWrap">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="7.2"/><path d="m16.2 16.2 4.3 4.3"/></svg>
+          <input type="search" id="gxDMSearch" placeholder="Search students by name or username..." autocomplete="off">
         </div>
-
-        <div style="padding: 12px 16px;">
-          <input type="search" id="gxDMSearch" placeholder="Search students..." style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-color); background:#15072b; color:#fff;">
-        </div>
-
-        <div id="gxDMStudentResults" style="padding: 0 16px;" hidden></div>
-
-        <div id="gxDMConversationList" style="flex:1; overflow-y:auto; padding: 0 16px;">
-          <p style="text-align: center; color: var(--text-muted); padding: 30px;">Loading conversations...</p>
+        <div id="gxDMStudentResults" class="gx-dm-results" hidden></div>
+        <div class="gx-dm-section-label"><span>INBOX</span><span class="gx-dm-live-dot"></span></div>
+        <div id="gxDMConversationList" class="gx-dm-conversation-list">
+          <p class="gx-dm-status">Loading conversations...</p>
         </div>
       </div>
 
-      <!-- Individual Chat Screen -->
-      <div id="igChatScreen" class="ig-screen" hidden style="display:flex; flex-direction:column; height:80vh;">
-        <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border-color); background: var(--panel-bg);">
-          <button id="igChatBackBtn" style="font-size: 18px; color:#fff;">←</button>
-          <div style="display:flex; align-items:center; gap:8px;">
-            <div id="igChatAvatar" style="width:32px; height:32px; border-radius:50%; background:#35195c; display:grid; place-items:center; font-size:14px;">👤</div>
-            <div>
-              <strong id="igChatName" style="font-size:13px; display:block;">Student</strong>
-              <span style="font-size:10px; color:var(--text-muted);">GRADE X</span>
-            </div>
+      <div id="igChatScreen" class="gx-dm-chat" hidden>
+        <header class="gx-dm-chat-header">
+          <button id="igChatBackBtn" class="gx-dm-back-btn" type="button" aria-label="Back to messages">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <div id="igChatAvatar" class="gx-dm-chat-avatar" aria-hidden="true">👤</div>
+          <div class="gx-dm-chat-person"><strong id="igChatName">Student</strong><span><i></i> GRADE X</span></div>
+          <div class="gx-dm-chat-actions"><span class="gx-dm-secure-label">PRIVATE CHAT</span></div>
+        </header>
+        <div class="gx-dm-chat-body">
+          <div class="gx-dm-date-divider"><span>YOUR CONVERSATION</span></div>
+          <div id="gxDMMessages" class="gx-dm-messages">
+            <p class="gx-dm-status">Select a conversation to start chatting.</p>
           </div>
         </div>
-
-        <div id="gxDMMessages" style="flex:1; overflow-y:auto; padding: 16px; display:flex; flex-direction:column; gap:8px;">
-          <p style="text-align:center; color:var(--text-muted);">Select a conversation to start chatting.</p>
-        </div>
-
-        <form id="gxDMComposeForm" style="display:flex; padding: 10px 16px; border-top:1px solid var(--border-color); background:var(--panel-bg); gap:8px;">
-          <input type="text" id="gxDMMessageInput" placeholder="Message..." required style="flex:1; padding:10px; border-radius:20px; border:1px solid var(--border-color); background:#15072b; color:#fff;">
-          <button type="submit" style="color:#3797f0; font-weight:700; padding:0 10px;">Send</button>
+        <form id="gxDMComposeForm" class="gx-dm-compose">
+          <div class="gx-dm-compose-shell">
+            <input type="text" id="gxDMMessageInput" placeholder="Write a message..." autocomplete="off" maxlength="5000" required>
+            <button type="submit" aria-label="Send message" title="Send message">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+            </button>
+          </div>
+          <p class="gx-dm-compose-hint">Be respectful. Keep the conversation positive.</p>
         </form>
       </div>
     </section>
@@ -897,8 +949,9 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
         <strong id="publicStudentName" style="font-size: 16px;">GRADE X Student</strong>
         <p id="publicStudentJoined" style="font-size: 11px; color: var(--text-muted); margin-top: 2px;"></p>
       </div>
-      <div style="margin-top: 12px;" id="publicStudentFollowContainer">
+      <div style="margin-top: 12px; display:flex; gap:10px; align-items:center;" id="publicStudentFollowContainer">
         <button type="button" id="publicStudentFollowBtn" class="ig-btn-primary">Follow</button>
+        <button type="button" id="publicStudentMessageBtn" class="ig-btn-secondary">Message</button>
       </div>
     </div>
     <div class="ig-card">
@@ -911,6 +964,9 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
 
 <script>
   function switchTab(tabName) {
+    if (window.__gxUserId) {
+      try { localStorage.setItem("gx_last_view_" + window.__gxUserId, JSON.stringify({ view: tabName, scrollY: window.scrollY || 0 })); } catch (_) {}
+    }
     document.querySelectorAll(".ig-nav-item").forEach(btn => btn.classList.remove("active"));
     
     const views = {

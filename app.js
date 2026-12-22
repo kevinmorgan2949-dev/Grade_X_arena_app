@@ -435,9 +435,9 @@ if (uploadForm) {
 // ============================================
 
 async function loadDocuments() {
-    if (!currentUser || !pdfList) return;
+    if (!currentUser) return;
 
-    pdfList.innerHTML =
+    if (pdfList) pdfList.innerHTML =
         '<div class="empty-state"><span>⏳</span><h3>Loading library...</h3></div>';
 
     try {
@@ -460,7 +460,7 @@ async function loadDocuments() {
     } catch (error) {
         console.error("Library error:", error);
 
-        pdfList.innerHTML = `
+        if (pdfList) pdfList.innerHTML = `
             <div class="empty-state">
                 <span>⚠️</span>
                 <h3>Library could not load</h3>
@@ -864,95 +864,224 @@ if (publicStudentPDFs) {
 // PDF READER
 // ============================================
 
-async function openPdfReader(doc, url) {
+let gxReaderState = { doc: null, url: null, pdf: null, page: 1, scale: 1.25, category: "books", origin: "library", saveTimer: null, imageUrls: [], imageIndex: 0 };
+
+function gxReaderElements() {
+    return {
+        page: document.getElementById("gxReaderPage"),
+        title: document.getElementById("gxReaderTitle"),
+        meta: document.getElementById("gxReaderMeta"),
+        content: document.getElementById("gxReaderContent"),
+        label: document.getElementById("gxReaderPageLabel"),
+        prev: document.getElementById("gxReaderPrev"),
+        next: document.getElementById("gxReaderNext")
+    };
+}
+
+async function gxSaveReadingProgress(force = false) {
+    if (!currentUser || !gxReaderState.doc) return;
+    const doc = gxReaderState.doc;
+    const pageNumber = gxReaderState.doc.kind === "image" ? (gxReaderState.imageIndex + 1) : gxReaderState.doc.kind === "fiction" ? ((gxReaderState.fictionIndex || 0) + 1) : (gxReaderState.page || 1);
+    const payload = {
+        user_id: currentUser.id,
+        document_key: String(doc.id),
+        document_type: doc.category || "books",
+        title: doc.title || "Untitled",
+        storage_path: doc.storage_path || "",
+        current_page: pageNumber,
+        total_pages: gxReaderState.pdf?.numPages || gxReaderState.imageUrls?.length || gxReaderState.fictionChapters?.length || 1,
+        updated_at: new Date().toISOString()
+    };
+    try { localStorage.setItem("gx_reading_" + currentUser.id + "_" + payload.document_type + "_" + payload.document_key, JSON.stringify(payload)); } catch (_) {}
+    try {
+        const { error } = await db.from("gx_reading_progress").upsert(payload, { onConflict: "user_id,document_key,document_type" });
+        if (error) throw error;
+    } catch (error) {
+        console.warn("Reading progress could not be synced. Local progress is retained.", error.message);
+        try { localStorage.setItem("gx_reading_" + currentUser.id + "_" + payload.document_type + "_" + payload.document_key, JSON.stringify(payload)); } catch (_) {}
+    }
+}
+
+function gxScheduleProgressSave() {
+    clearTimeout(gxReaderState.saveTimer);
+    gxReaderState.saveTimer = setTimeout(() => gxSaveReadingProgress(), 700);
+}
+
+async function gxLoadSavedPage(doc) {
+    if (!currentUser || !doc || !doc.id) return 1;
+    const category = doc.category || "books";
+    let local = null;
+    try { local = JSON.parse(localStorage.getItem("gx_reading_" + currentUser.id + "_" + category + "_" + doc.id) || "null"); } catch (_) {}
+    try {
+        const { data, error } = await db.from("gx_reading_progress").select("current_page,updated_at").eq("user_id", currentUser.id).eq("document_key", String(doc.id)).eq("document_type", category).maybeSingle();
+        if (error) throw error;
+        if (local?.current_page && (!data?.updated_at || new Date(local.updated_at || 0) >= new Date(data.updated_at))) return Math.max(1, Number(local.current_page));
+        if (data?.current_page) return Math.max(1, Number(data.current_page));
+    } catch (error) { console.warn("Could not retrieve cloud reading progress:", error.message); }
+    return Math.max(1, Number(local?.current_page || 1));
+}
+
+async function gxRenderPdfPage() {
+    const el = gxReaderElements();
+    const pdf = gxReaderState.pdf;
+    if (!el.content || !pdf) return;
+    if (gxReaderState.renderObserver) gxReaderState.renderObserver.disconnect();
+    el.content.innerHTML = "";
+    const shells = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+        const shell = document.createElement("section");
+        shell.className = "gx-reader-pdf-page";
+        shell.dataset.page = String(pageNumber);
+        shell.setAttribute("aria-label", "PDF page " + pageNumber);
+        shell.innerHTML = '<span>Loading page ' + pageNumber + '…</span>';
+        el.content.appendChild(shell);
+        shells.push(shell);
+    }
+    const renderShell = async shell => {
+        if (shell.dataset.rendered === "true" || shell.dataset.rendering === "true") return;
+        shell.dataset.rendering = "true";
+        const pageNumber = Number(shell.dataset.page);
+        try {
+            const page = await pdf.getPage(pageNumber);
+            const baseViewport = page.getViewport({ scale: gxReaderState.scale });
+            const availableWidth = Math.max(280, Math.min(el.content.clientWidth - 24, 1050));
+            const fitScale = Math.min(gxReaderState.scale, availableWidth / baseViewport.width);
+            const viewport = page.getViewport({ scale: fitScale });
+            const canvas = document.createElement("canvas");
+            const context = canvas.getContext("2d", { alpha: false });
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            canvas.width = Math.floor(viewport.width * dpr);
+            canvas.height = Math.floor(viewport.height * dpr);
+            canvas.style.width = Math.floor(viewport.width) + "px";
+            canvas.style.height = Math.floor(viewport.height) + "px";
+            await page.render({ canvasContext: context, viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null }).promise;
+            shell.replaceChildren(canvas);
+            shell.dataset.rendered = "true";
+        } catch (error) {
+            shell.textContent = "Page " + pageNumber + " could not be rendered: " + error.message;
+        } finally { shell.dataset.rendering = "false"; }
+    };
+    if ("IntersectionObserver" in window) {
+        gxReaderState.renderObserver = new IntersectionObserver(entries => {
+            let best = null;
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                renderShell(entry.target);
+                if (!best || entry.intersectionRatio > best.intersectionRatio) best = entry;
+            });
+            if (best && best.intersectionRatio >= .25) {
+                gxReaderState.page = Number(best.target.dataset.page);
+                el.label.textContent = "Page " + gxReaderState.page + " of " + pdf.numPages;
+                el.prev.disabled = gxReaderState.page <= 1;
+                el.next.disabled = gxReaderState.page >= pdf.numPages;
+                gxScheduleProgressSave();
+            }
+        }, { root: el.content, rootMargin: "650px 0px", threshold: [0, .25, .5, .75] });
+        shells.forEach(shell => gxReaderState.renderObserver.observe(shell));
+    } else {
+        for (const shell of shells) await renderShell(shell);
+    }
+    await gxScrollToPdfPage(gxReaderState.page || 1, false);
+}
+
+async function gxScrollToPdfPage(pageNumber, smooth = true) {
+    const el = gxReaderElements();
+    if (!gxReaderState.pdf || !el.content) return;
+    const page = Math.min(gxReaderState.pdf.numPages, Math.max(1, Number(pageNumber) || 1));
+    gxReaderState.page = page;
+    const shell = el.content.querySelector('[data-page="' + page + '"]');
+    if (shell) shell.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+    el.label.textContent = "Page " + page + " of " + gxReaderState.pdf.numPages;
+    el.prev.disabled = page <= 1;
+    el.next.disabled = page >= gxReaderState.pdf.numPages;
+    gxScheduleProgressSave();
+}
+async function openPdfReader(doc, url, options = {}) {
+    const el = gxReaderElements();
+    if (!el.page || !el.content) return;
+    if (gxReaderState.renderObserver) gxReaderState.renderObserver.disconnect();
+    gxReaderState = { ...gxReaderState, doc: { ...doc, category: doc.category || "books" }, url, pdf: null, page: 1, scale: 1.25, renderObserver: null, origin: options.origin || (document.getElementById("viewLibrary")?.hidden ? "profile" : "library"), category: doc.category || "books", imageUrls: [], imageIndex: 0 };
+    el.page.hidden = false;
+    document.body.classList.add("gx-reader-open");
+    try { if (currentUser) localStorage.setItem("gx_last_view_" + currentUser.id, JSON.stringify({ view: "reader", document_id: String(doc.id), document_type: doc.category || "books", title: doc.title || "Reading", storage_path: doc.storage_path || "", origin: options.origin || "library" })); } catch (_) {}
+    el.title.textContent = doc.title || "PDF document";
+    el.meta.textContent = (doc.subject || doc.category || "GRADE X Library") + " · Loading document";
+    el.content.innerHTML = '<div class="gx-reader-loading">Loading your document…</div>';
+    el.label.textContent = "Loading";
     if (!window.pdfjsLib) {
-        alert("The PDF reader could not load. Check your internet connection.");
+        el.content.innerHTML = '<p class="gx-reader-error">The PDF reader could not load. Check your internet connection and try again.</p>';
         return;
     }
-
-    currentPdfUrl = url;
-
-    pdfReader.hidden = false;
-    readerTitle.textContent = doc.title || "PDF document";
-
-    readerPages.innerHTML = "<p>Loading PDF pages...</p>";
-
-    pdfReader.scrollIntoView({
-        behavior: "smooth",
-        block: "start"
-    });
-
     try {
-        const loadingTask = pdfjsLib.getDocument({ url });
-        const pdf = await loadingTask.promise;
-
-        if (currentPdfUrl !== url) return;
-
-        readerPages.innerHTML = "";
-
-        const pagesToRender = Math.min(pdf.numPages, 10);
-
-        for (
-            let pageNumber = 1;
-            pageNumber <= pagesToRender;
-            pageNumber++
-        ) {
-            if (currentPdfUrl !== url) return;
-
-            const page = await pdf.getPage(pageNumber);
-            const viewport = page.getViewport({ scale: 1.2 });
-
-            const canvas = document.createElement("canvas");
-            const context = canvas.getContext("2d");
-
-            canvas.width = viewport.width;
-            canvas.height = viewport.height;
-
-            canvas.setAttribute(
-                "aria-label",
-                "PDF page " + pageNumber
-            );
-
-            readerPages.appendChild(canvas);
-
-            await page.render({
-                canvasContext: context,
-                viewport: viewport
-            }).promise;
-        }
-
-        if (pdf.numPages > pagesToRender) {
-            const note = document.createElement("p");
-
-            note.textContent =
-                "Showing the first 10 pages. Download the PDF to read the remaining " +
-                (pdf.numPages - pagesToRender) +
-                " pages.";
-
-            readerPages.appendChild(note);
-        }
+        const task = pdfjsLib.getDocument({ url });
+        const pdf = await task.promise;
+        if (gxReaderState.url !== url) return;
+        gxReaderState.pdf = pdf;
+        gxReaderState.page = Math.min(await gxLoadSavedPage(gxReaderState.doc), pdf.numPages);
+        el.meta.textContent = (doc.subject || "GRADE X Library") + " · " + pdf.numPages + " pages";
+        await gxRenderPdfPage();
     } catch (error) {
         console.error("PDF reader error:", error);
-
-        readerPages.innerHTML = `
-            <p>Unable to display this PDF inside the app.</p>
-            <p>${escapeHTML(error.message)}</p>
-            <a href="${escapeHTML(url)}"
-               target="_blank"
-               rel="noopener noreferrer">
-               Open PDF in browser
-            </a>
-        `;
+        el.content.innerHTML = '<div class="gx-reader-error">Unable to display this PDF inside GRADE X.<p>' + escapeHTML(error.message) + '</p><a href="' + escapeHTML(url) + '" target="_blank" rel="noopener noreferrer">Open PDF in browser</a></div>';
     }
 }
 
-if (closeReader) {
-    closeReader.addEventListener("click", function () {
-        currentPdfUrl = null;
-        pdfReader.hidden = true;
-        readerPages.innerHTML = "";
-    });
+function gxCloseReader() {
+    gxSaveReadingProgress(true);
+    clearTimeout(gxReaderState.saveTimer);
+    gxReaderState.url = null;
+    gxReaderState.pdf = null;
+    if (gxReaderState.renderObserver) gxReaderState.renderObserver.disconnect();
+    const el = gxReaderElements();
+    if (el.page) el.page.hidden = true;
+    if (el.content) el.content.innerHTML = "";
+    document.body.classList.remove("gx-reader-open");
+    try { if (currentUser) localStorage.setItem("gx_last_view_" + currentUser.id, JSON.stringify({ view: gxReaderState.origin || "library" })); } catch (_) {}
+    if (typeof window.switchTab === "function") window.switchTab(gxReaderState.origin === "profile" ? "profile" : "library");
 }
+
+function gxOpenImageReader(doc, urls, options = {}) {
+    const el = gxReaderElements();
+    if (!el.page || !el.content) return;
+    gxReaderState = { ...gxReaderState, doc: { ...doc, kind: "image", category: doc.category || "past_questions" }, url: null, pdf: null, imageUrls: urls, imageIndex: 0, origin: options.origin || "library" };
+    el.page.hidden = false;
+    document.body.classList.add("gx-reader-open");
+    try { if (currentUser) localStorage.setItem("gx_last_view_" + currentUser.id, JSON.stringify({ view: "reader", document_id: String(doc.id), document_type: doc.category || "past_questions", title: doc.title || "Reading", storage_path: doc.storage_path || "", resource_group_id: doc.resource_group_id || null, origin: options.origin || "library" })); } catch (_) {}
+    el.title.textContent = doc.title || "Image material";
+    el.meta.textContent = doc.subject || "GRADE X Library";
+    gxLoadSavedPage(gxReaderState.doc).then(saved => { gxReaderState.imageIndex = Math.min(urls.length - 1, Math.max(0, saved - 1)); gxRenderImageReader(); });
+    gxRenderImageReader();
+}
+
+function gxCloseCurrentReader() { gxCloseReader(); }
+
+document.getElementById("gxReaderBack")?.addEventListener("click", gxCloseCurrentReader);
+document.getElementById("gxReaderClose")?.addEventListener("click", gxCloseCurrentReader);
+document.getElementById("gxReaderPrev")?.addEventListener("click", () => {
+    if (gxReaderState.doc?.kind === "image") {
+        gxReaderState.imageIndex = Math.max(0, gxReaderState.imageIndex - 1);
+        gxRenderImageReader();
+    } else if (gxReaderState.pdf) { gxScrollToPdfPage(Math.max(1, gxReaderState.page - 1)); }
+});
+document.getElementById("gxReaderNext")?.addEventListener("click", () => {
+    if (gxReaderState.doc?.kind === "image") {
+        gxReaderState.imageIndex = Math.min(gxReaderState.imageUrls.length - 1, gxReaderState.imageIndex + 1);
+        gxRenderImageReader();
+    } else if (gxReaderState.pdf) { gxScrollToPdfPage(Math.min(gxReaderState.pdf.numPages, gxReaderState.page + 1)); }
+});
+function gxRenderImageReader() {
+    const el = gxReaderElements(); const urls = gxReaderState.imageUrls; const i = gxReaderState.imageIndex;
+    if (!el.content || !urls.length) return;
+    el.content.innerHTML = '<img class="gx-reader-image" src="' + escapeHTML(urls[i]) + '" alt="' + escapeHTML(gxReaderState.doc?.title || "Study material") + '">';
+    el.label.textContent = "Image " + (i + 1) + " of " + urls.length;
+    el.prev.disabled = i <= 0; el.next.disabled = i >= urls.length - 1;
+    gxScheduleProgressSave();
+}
+document.getElementById("gxReaderZoomIn")?.addEventListener("click", () => { if (gxReaderState.pdf) { gxReaderState.scale = Math.min(2.5, gxReaderState.scale + .15); gxRenderPdfPage(); } });
+document.getElementById("gxReaderZoomOut")?.addEventListener("click", () => { if (gxReaderState.pdf) { gxReaderState.scale = Math.max(.65, gxReaderState.scale - .15); gxRenderPdfPage(); } });
+window.addEventListener("beforeunload", () => { if (gxReaderState.doc) gxSaveReadingProgress(true); });
+
+if (closeReader) closeReader.addEventListener("click", gxCloseReader);
 
 
 // ============================================
@@ -2596,7 +2725,7 @@ if (menuBtn) {
    GRADE X — LOAD MY PROFILE POSTS
 ========================================== */
 
-const gxProfileState = { tab: "posts", posts: [], saved: [] };
+const gxProfileState = { tab: "posts", posts: [], saved: [], books: [] };
 
 async function loadGXProfilePosts() {
     const grid = document.getElementById("gxProfilePostsGrid");
@@ -2621,6 +2750,22 @@ async function loadGXProfilePosts() {
             if (savedPostsError) throw savedPostsError;
             gxProfileState.saved = savedPosts || [];
         } else gxProfileState.saved = [];
+
+        // Load the signed-in user's published books from the same Library view
+        // used by the public profile and Library page.
+        const { data: ownBooks, error: booksError } = await db
+            .from("published_pdfs_with_authors")
+            .select("id,title,subject,description,file_size,uploader_id,storage_path,original_filename,created_at")
+            .eq("uploader_id", currentUser.id)
+            .order("created_at", { ascending: false });
+        if (booksError) throw booksError;
+        let coverRows = [];
+        try {
+            const coverResult = await db.from("pdf_documents").select("id,cover_path").in("id", (ownBooks || []).map(book => book.id));
+            if (!coverResult.error) coverRows = coverResult.data || [];
+        } catch (_) {}
+        const coverById = Object.fromEntries(coverRows.map(row => [String(row.id), row.cover_path]));
+        gxProfileState.books = (ownBooks || []).map(book => ({ ...book, cover_path: coverById[String(book.id)] || null }));
         gxRenderProfileGrid();
     } catch (error) {
         console.error("Profile posts load error:", error);
@@ -2631,6 +2776,22 @@ async function loadGXProfilePosts() {
 function gxRenderProfileGrid() {
     const grid = document.getElementById("gxProfilePostsGrid");
     if (!grid) return;
+    if (gxProfileState.tab === "books") {
+        const books = gxProfileState.books || [];
+        grid.classList.add("gx-profile-books-grid");
+        if (!books.length) {
+            grid.innerHTML = '<div class="gx-profile-empty">Your published books will appear here.</div>';
+            return;
+        }
+        grid.innerHTML = books.map(book => `
+          <button type="button" class="gx-profile-book-card" data-profile-open-book="${safeText(book.id)}">
+            <span class="gx-profile-book-cover">${book.cover_path ? `<img src="${safeText(getPublicPdfUrl(book.cover_path))}" alt="">` : `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H20v18H7.5A2.5 2.5 0 0 0 5 22z"/><path d="M5 4.5V22M9 6h7M9 9h7"/></svg>`}</span>
+            <strong>${safeText(book.title || "Untitled book")}</strong>
+            <small>${safeText(book.subject || "General")}</small>
+          </button>`).join("");
+        return;
+    }
+    grid.classList.remove("gx-profile-books-grid");
     let posts = gxProfileState.tab === "saved" ? gxProfileState.saved : gxProfileState.posts;
     if (gxProfileState.tab === "media") posts = gxProfileState.posts.filter(p => p.media_type === "image" || p.media_type === "video");
     if (!posts.length) {
@@ -2775,6 +2936,7 @@ function gxCloseProfilePostViewer() {
     });
     document.querySelectorAll("[data-profile-tab]").forEach(button => button.addEventListener("click", () => {
         gxProfileState.tab = button.dataset.profileTab;
+        try { if (currentUser) localStorage.setItem("gx_profile_tab_" + currentUser.id, gxProfileState.tab); } catch (_) {}
         document.querySelectorAll("[data-profile-tab]").forEach(item => {
             const active = item === button;
             item.classList.toggle("active", active);
@@ -2782,7 +2944,9 @@ function gxCloseProfilePostViewer() {
         });
         gxRenderProfileGrid();
     }));
-    document.getElementById("gxProfilePostsGrid")?.addEventListener("click", event => {
+    document.getElementById("gxProfilePostsGrid")?.addEventListener("click", async event => {
+        const bookTile = event.target.closest("[data-profile-open-book]");
+        if (bookTile) return; // handled by the shared full-screen reader listener below
         const tile = event.target.closest("[data-profile-open-post]");
         if (tile) gxOpenProfilePost(tile.dataset.profileOpenPost);
     });
@@ -2976,6 +3140,7 @@ function gxOpenSettingDetail(key) {
   }
 
   function showInbox() {
+    if (currentUser && window.__gxUserId) { try { localStorage.setItem("gx_last_view_" + currentUser.id, JSON.stringify({ view: "messages" })); } catch (_) {} }
     chatScreen.hidden = true;
     inbox.hidden = false;
     activeConversation = null;
@@ -3064,6 +3229,11 @@ function gxOpenSettingDetail(key) {
     if (conversationId) await openConversation(conversationId);
   }
 
+  window.gxRestoreDMConversation = async function(conversationId) {
+    await loadConversations();
+    await openConversation(conversationId);
+  };
+
   async function loadConversations() {
     if (!currentUser) return;
     conversationList.replaceChildren();
@@ -3101,6 +3271,21 @@ function gxOpenSettingDetail(key) {
       return;
     }
     const studentMap = new Map((students || []).map(student => [student.id, student]));
+    const conversationIds = visible.map(item => item.id);
+    let latestByConversation = new Map();
+    let unreadByConversation = new Map();
+    if (conversationIds.length) {
+      const { data: recentMessages, error: recentError } = await db.from("gx_direct_messages")
+        .select("id,conversation_id,sender_id,content,created_at,delivered_at,read_at")
+        .in("conversation_id", conversationIds).order("created_at", { ascending: false }).limit(500);
+      if (recentError) console.warn("GX message previews:", recentError);
+      (recentMessages || []).forEach(message => {
+        if (!latestByConversation.has(message.conversation_id)) latestByConversation.set(message.conversation_id, message);
+        if (message.sender_id !== currentUser.id && !message.read_at) {
+          unreadByConversation.set(message.conversation_id, (unreadByConversation.get(message.conversation_id) || 0) + 1);
+        }
+      });
+    }
     visible.forEach(conversation => {
       const student = studentMap.get(getOtherUser(conversation));
       const button = document.createElement("button");
@@ -3111,10 +3296,30 @@ function gxOpenSettingDetail(key) {
       const name = document.createElement("strong");
       name.textContent = studentName(student);
       const sub = document.createElement("small");
+      const latest = latestByConversation.get(conversation.id);
       sub.textContent = isIncomingRequest(conversation) ? "New message request" :
-        conversation.request_status === "pending" ? "Request sent — awaiting response" : studentHandle(student);
+        conversation.request_status === "pending" ? "Request sent — awaiting response" :
+        (latest ? ((latest.sender_id === currentUser.id ? "You: " : "") + latest.content) : studentHandle(student));
       details.append(name, sub);
-      button.append(makeAvatar(student), details);
+      const meta = document.createElement("span");
+      meta.className = "gx-dm-conversation-meta";
+      if (latest) {
+        const time = document.createElement("small");
+        const stamp = new Date(latest.created_at);
+        const today = new Date();
+        time.textContent = stamp.toDateString() === today.toDateString()
+          ? stamp.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})
+          : stamp.toLocaleDateString([], {month:"short",day:"numeric"});
+        meta.appendChild(time);
+      }
+      const unread = unreadByConversation.get(conversation.id) || 0;
+      if (unread) {
+        const badge = document.createElement("b");
+        badge.className = "gx-dm-unread-badge";
+        badge.textContent = unread > 99 ? "99+" : String(unread);
+        meta.appendChild(badge);
+      }
+      button.append(makeAvatar(student), details, meta);
       button.addEventListener("click", () => openConversation(conversation.id));
       conversationList.appendChild(button);
     });
@@ -3128,6 +3333,7 @@ function gxOpenSettingDetail(key) {
       return;
     }
     activeConversation = conversationId;
+    try { localStorage.setItem("gx_last_view_" + currentUser.id, JSON.stringify({ view: "messages", conversation_id: conversationId })); } catch (_) {}
     const otherId = getOtherUser(conversation);
     const { data: student, error } = await db.from("student_public_profiles")
       .select("id,full_name,display_name,username,avatar_url")
@@ -3186,7 +3392,7 @@ function gxOpenSettingDetail(key) {
     messagesBox.replaceChildren();
     showStatus(messagesBox, "Loading messages...");
     const { data, error } = await db.from("gx_direct_messages")
-      .select("id,conversation_id,sender_id,content,created_at,read_at")
+      .select("id,conversation_id,sender_id,content,created_at,delivered_at,read_at")
       .eq("conversation_id", conversationId).order("created_at", { ascending: true }).limit(200);
     loadingMessages = false;
     if (error) {
@@ -3207,15 +3413,24 @@ function gxOpenSettingDetail(key) {
       content.textContent = message.content;
       const time = document.createElement("small");
       time.textContent = new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      bubble.append(content, time);
+      if (message.sender_id === currentUser.id) {
+        const receipt = document.createElement("span");
+        receipt.className = "gx-dm-receipt" + (message.read_at ? " is-read" : "");
+        receipt.textContent = message.read_at ? "✓✓" : (message.delivered_at ? "✓✓" : "✓");
+        receipt.title = message.read_at ? "Read" : (message.delivered_at ? "Delivered" : "Sent");
+        bubble.append(content, time, receipt);
+      } else {
+        bubble.append(content, time);
+      }
       messagesBox.appendChild(bubble);
     });
     messagesBox.scrollTop = messagesBox.scrollHeight;
-    const unreadIds = data.filter(message => message.sender_id !== currentUser.id && !message.read_at)
-      .map(message => message.id);
+    const incomingUnread = data.filter(message => message.sender_id !== currentUser.id && !message.read_at);
+    const unreadIds = incomingUnread.map(message => message.id);
     if (unreadIds.length) {
+      const now = new Date().toISOString();
       const { error: readError } = await db.from("gx_direct_messages")
-        .update({ read_at: new Date().toISOString() }).in("id", unreadIds);
+        .update({ delivered_at: now, read_at: now }).in("id", unreadIds);
       if (readError) console.warn("GX mark messages read:", readError);
     }
   }
@@ -3243,6 +3458,9 @@ function gxOpenSettingDetail(key) {
     messageInput.value = "";
     await loadMessages(activeConversation);
   });
+
+  el("gxDMCompose")?.addEventListener("click", () => { search.focus(); });
+  el("gxDMSearchToggle")?.addEventListener("click", () => { search.focus(); });
 
   search.addEventListener("input", () => {
     clearTimeout(searchTimer);
@@ -3291,6 +3509,26 @@ function gxOpenSettingDetail(key) {
     loadConversations();
     wasVisible = true;
   }
+  // Public-profile Message button bridge: reuse the existing conversation system.
+  window.gxOpenChatWithStudent = async function (studentId) {
+    if (!currentUser || !studentId || studentId === currentUser.id) {
+      if (!currentUser) alert("Please sign in to message students.");
+      return;
+    }
+    const { data: student, error } = await db.from("student_public_profiles")
+      .select("id,full_name,display_name,username,avatar_url")
+      .eq("id", studentId).maybeSingle();
+    if (error || !student) {
+      console.error("GX profile message lookup:", error);
+      alert(error?.message || "Could not open this student's profile.");
+      return;
+    }
+    if (typeof window.switchTab === "function") window.switchTab("messages");
+    else { view.hidden = false; showInbox(); }
+    await loadConversations();
+    await startConversation(student);
+  };
+
   console.log("GRADE X DM interface connected to current messaging HTML.");
 })();
 
@@ -3425,7 +3663,21 @@ async function loadProfileFollowStats(profileUserId, followerElId, followingElId
 
 async function setupPublicStudentFollow(profileUserId) {
     const btn = document.getElementById("publicStudentFollowBtn");
+    const messageBtn = document.getElementById("publicStudentMessageBtn");
     if (!btn) return;
+
+    if (messageBtn) {
+        const showMessage = !currentUser || currentUser.id !== profileUserId;
+        messageBtn.hidden = !showMessage;
+        messageBtn.disabled = false;
+        const cleanMessageBtn = messageBtn.cloneNode(true);
+        messageBtn.parentNode.replaceChild(cleanMessageBtn, messageBtn);
+        cleanMessageBtn.addEventListener("click", function () {
+            if (!currentUser) { alert("Please sign in to message students."); return; }
+            if (typeof window.gxOpenChatWithStudent === "function") window.gxOpenChatWithStudent(profileUserId);
+            else alert("Messaging is not ready yet. Please try again.");
+        });
+    }
 
     // Force button to stay visible
     btn.style.display = "block";
@@ -3522,3 +3774,475 @@ window.addEventListener("load", function () {
         }
     }, 2500);
 });
+/* =========================================================
+   GRADE X LIBRARY — COMPLETE EXPANSION
+   ========================================================= */
+let gxLibraryActiveTab = "books";
+let gxPublishKind = "book";
+let gxLibraryCache = { past_questions: [], novels: [], fiction: [], drafts: [] };
+let gxEditingDraftId = null;
+
+function gxSetStatus(id, message, isError = false) {
+    const el = document.getElementById(id);
+    if (el) { el.textContent = message || ""; el.style.color = isError ? "#fb7185" : "#4ade80"; }
+}
+function gxSafeFileName(name) { return String(name || "file").replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100); }
+async function gxUploadLibraryFile(file, folder) {
+    if (!currentUser || !file) throw new Error("Please sign in and choose a file.");
+    const path = currentUser.id + "/" + folder + "/" + crypto.randomUUID() + "_" + gxSafeFileName(file.name);
+    const { error } = await db.storage.from(BUCKET_NAME).upload(path, file, { contentType: file.type || "application/octet-stream", upsert: false });
+    if (error) throw error;
+    return path;
+}
+function gxPublicAsset(path) { return path ? db.storage.from(BUCKET_NAME).getPublicUrl(path).data.publicUrl : ""; }
+function gxDefaultCover(title, subtitle) {
+    return `<div class="gx-library-default-cover"><span class="gx-cover-brand">GRADE <b>X</b></span><strong>${escapeHTML(title || "GRADE X")}</strong><small>${escapeHTML(subtitle || "LEARN · READ · RISE")}</small></div>`;
+}
+function gxBookCard(doc) {
+    const cover = doc.cover_path ? `<img class="gx-library-cover-img" src="${escapeHTML(gxPublicAsset(doc.cover_path))}" alt="">` : gxDefaultCover(doc.title, doc.subject);
+    return `<article class="gx-library-item" data-library-item="${escapeHTML(doc.id)}"><button type="button" class="gx-library-item-open" data-gx-open-book="${escapeHTML(doc.id)}">${cover}<span class="gx-library-item-info"><strong>${escapeHTML(doc.title || "Untitled book")}</strong><small>${escapeHTML(doc.subject || "General")}</small><em>${escapeHTML(doc.author_name || "GRADE X Student")}</em></span></button></article>`;
+}
+function gxResourceCard(doc) {
+    const cover = doc.cover_path ? `<img class="gx-library-cover-img" src="${escapeHTML(gxPublicAsset(doc.cover_path))}" alt="">` : gxDefaultCover(doc.title, doc.subject || doc.category);
+    return `<article class="gx-library-item"><button type="button" class="gx-library-item-open" data-gx-open-resource="${escapeHTML(doc.id)}">${cover}<span class="gx-library-item-info"><strong>${escapeHTML(doc.title || "Untitled material")}</strong><small>${escapeHTML(doc.subject || doc.category || "Study material")}</small><em>${escapeHTML(doc.author_name || "GRADE X Student")}</em></span></button></article>`;
+}
+function gxFictionCard(story) {
+    const cover = story.cover_path ? `<img class="gx-library-cover-img" src="${escapeHTML(gxPublicAsset(story.cover_path))}" alt="">` : gxDefaultCover(story.title, story.genre || "WRITTEN FICTION");
+    return `<article class="gx-library-item"><button type="button" class="gx-library-item-open" data-gx-open-fiction="${escapeHTML(story.id)}">${cover}<span class="gx-library-item-info"><strong>${escapeHTML(story.title || "Untitled story")}</strong><small>${escapeHTML(story.genre || "Fiction")}</small><em>${Number(story.chapter_count || 1)} chapters · ${escapeHTML(story.author_name || "GRADE X Student")}</em></span></button></article>`;
+}
+async function gxLoadContinueReading() {
+    const section = document.getElementById("gxContinueSection");
+    const list = document.getElementById("gxContinueReadingList");
+    if (!section || !list || !currentUser) return;
+    try {
+        const { data, error } = await db.from("gx_reading_progress").select("document_key,document_type,title,storage_path,current_page,total_pages,updated_at").eq("user_id", currentUser.id).order("updated_at", { ascending: false }).limit(12);
+        if (error) throw error;
+        const rows = data || [];
+        if (!rows.length) { section.hidden = true; return; }
+        section.hidden = false;
+        list.innerHTML = rows.map(row => {
+            const pct = row.total_pages ? Math.min(100, Math.round((Number(row.current_page) / Number(row.total_pages)) * 100)) : 0;
+            return `<button type="button" class="gx-continue-card" data-gx-continue="${escapeHTML(row.document_key)}" data-gx-continue-type="${escapeHTML(row.document_type)}"><span class="gx-continue-cover">${escapeHTML((row.title || "G").slice(0,1).toUpperCase())}</span><span class="gx-continue-details"><strong>${escapeHTML(row.title || "Untitled")}</strong><small>Page ${Number(row.current_page || 1)} of ${Number(row.total_pages || "?")}</small><span class="gx-continue-track"><i style="width:${pct}%"></i></span></span><span class="gx-continue-arrow">Resume ›</span></button>`;
+        }).join("");
+    } catch (error) {
+        console.warn("Continue Reading unavailable until SQL is applied:", error.message);
+        section.hidden = true;
+    }
+}
+async function gxLoadLibraryCategory() {
+    const target = document.getElementById("gxLibraryItems");
+    if (!target || !currentUser) return;
+    target.innerHTML = '<div class="empty-state">Loading…</div>';
+    try {
+        if (gxLibraryActiveTab === "books") {
+            await loadDocuments();
+            try {
+                const coverResult = await db.from("pdf_documents").select("id,cover_path").in("id", (documents || []).map(book => book.id));
+                if (!coverResult.error) {
+                    const coverMap = Object.fromEntries((coverResult.data || []).map(row => [String(row.id), row.cover_path]));
+                    documents = documents.map(book => ({ ...book, cover_path: coverMap[String(book.id)] || null }));
+                }
+            } catch (_) {}
+            const term = (document.getElementById("gxLibrarySearch")?.value || "").toLowerCase();
+            const rows = (documents || []).filter(x => [x.title,x.subject,x.description].some(v => String(v || "").toLowerCase().includes(term)));
+            target.innerHTML = rows.length ? rows.map(gxBookCard).join("") : '<div class="empty-state">No books found yet. Publish the first book.</div>';
+        } else if (gxLibraryActiveTab === "past_questions" || gxLibraryActiveTab === "novels") {
+            const category = gxLibraryActiveTab;
+            const { data, error } = await db.from("gx_library_resources").select("*").eq("category", category).eq("is_published", true).order("created_at", { ascending: false });
+            if (error) throw error;
+            const authorIds = [...new Set((data || []).map(row => row.uploader_id).filter(Boolean))];
+            let authorProfiles = [];
+            if (authorIds.length) { const profileResult = await db.from("profiles").select("id,display_name,full_name").in("id", authorIds); authorProfiles = profileResult.data || []; }
+            const authorMap = Object.fromEntries(authorProfiles.map(profile => [profile.id, profile.display_name || profile.full_name || "GRADE X Student"]));
+            const resourceRows = (data || []).map(row => ({ ...row, author_name: authorMap[row.uploader_id] || "GRADE X Student" }));
+            const grouped = new Map();
+            resourceRows.forEach(row => {
+                const key = row.resource_group_id || row.id;
+                if (!grouped.has(key)) grouped.set(key, { ...row, image_paths: [] });
+                const item = grouped.get(key);
+                if (row.file_kind === "image") item.image_paths.push(row.storage_path);
+            });
+            gxLibraryCache[category] = [...grouped.values()];
+            const term = (document.getElementById("gxLibrarySearch")?.value || "").toLowerCase();
+            const rows = gxLibraryCache[category].filter(x => [x.title,x.subject,x.description].some(v => String(v || "").toLowerCase().includes(term)));
+            target.innerHTML = rows.length ? rows.map(gxResourceCard).join("") : `<div class="empty-state">No ${category.replace("_", " ")} published yet.</div>`;
+        } else {
+            const { data, error } = await db.from("gx_fiction_stories").select("*").eq("is_published", true).order("created_at", { ascending: false });
+            if (error) throw error;
+            const authorIds = [...new Set((data || []).map(row => row.author_id).filter(Boolean))];
+            let authorProfiles = [];
+            if (authorIds.length) { const profileResult = await db.from("profiles").select("id,display_name,full_name").in("id", authorIds); authorProfiles = profileResult.data || []; }
+            const authorMap = Object.fromEntries(authorProfiles.map(profile => [profile.id, profile.display_name || profile.full_name || "GRADE X Student"]));
+            gxLibraryCache.fiction = await Promise.all((data || []).map(async row => {
+                const countResult = await db.from("gx_fiction_chapters").select("id", { count: "exact", head: true }).eq("story_id", row.id).eq("is_published", true);
+                return { ...row, author_name: authorMap[row.author_id] || "GRADE X Student", chapter_count: countResult.count || 1 };
+            }));
+            const term = (document.getElementById("gxLibrarySearch")?.value || "").toLowerCase();
+            const rows = gxLibraryCache.fiction.filter(x => [x.title,x.genre,x.description].some(v => String(v || "").toLowerCase().includes(term)));
+            target.innerHTML = `<button type="button" class="gx-saved-fiction-toggle" data-gx-toggle-saved-fiction>▱ Saved stories</button><div id="gxSavedFictionList" class="gx-saved-fiction-list" hidden></div>` + (rows.length ? rows.map(gxFictionCard).join("") : '<div class="empty-state">No stories published yet. Write the first one.</div>');
+        }
+        await gxLoadContinueReading();
+    } catch (error) {
+        console.error("Expanded Library load error:", error);
+        target.innerHTML = `<div class="empty-state"><h3>Library section unavailable</h3><p>${escapeHTML(error.message)}. Make sure the GRADE X Library SQL migration has been run.</p></div>`;
+    }
+}
+function gxSetLibraryTab(tab) {
+    gxLibraryActiveTab = tab;
+    try { if (currentUser) localStorage.setItem("gx_library_tab_" + currentUser.id, tab); } catch (_) {}
+    document.querySelectorAll("[data-library-tab]").forEach(btn => btn.classList.toggle("active", btn.dataset.libraryTab === tab));
+    gxLoadLibraryCategory();
+}
+function gxSetPublishKind(kind) {
+    gxPublishKind = kind;
+    document.querySelectorAll("[data-publish-kind]").forEach(btn => btn.classList.toggle("active", btn.dataset.publishKind === kind));
+    const forms = { book: "gxBookPublishForm", past_questions: "gxResourcePublishForm", novels: "gxResourcePublishForm", fiction: "gxFictionPublishForm" };
+    ["gxBookPublishForm", "gxResourcePublishForm", "gxFictionPublishForm"].forEach(id => { const el = document.getElementById(id); if (el) el.hidden = id !== forms[kind]; });
+}
+async function gxPublishBook(event) {
+    event.preventDefault();
+    if (!currentUser) return gxSetStatus("gxBookStatus", "Sign in first.", true);
+    const file = document.getElementById("gxBookPdf").files[0];
+    const cover = document.getElementById("gxBookCover").files[0];
+    if (!file) return gxSetStatus("gxBookStatus", "Choose a PDF file.", true);
+    if (file.size > 40 * 1024 * 1024) return gxSetStatus("gxBookStatus", "PDF must be 40 MB or smaller.", true);
+    const btn = event.submitter; if (btn) btn.disabled = true;
+    let storagePath = null, coverPath = null;
+    try {
+        gxSetStatus("gxBookStatus", "Uploading book…");
+        storagePath = await gxUploadLibraryFile(file, "books");
+        if (cover) coverPath = await gxUploadLibraryFile(cover, "covers");
+        const { error } = await db.from("pdf_documents").insert({ title: document.getElementById("gxBookTitle").value.trim(), subject: document.getElementById("gxBookSubject").value.trim(), description: document.getElementById("gxBookDescription").value.trim(), storage_path: storagePath, cover_path: coverPath, original_filename: file.name, file_size: file.size, uploader_id: currentUser.id, is_published: true });
+        if (error) throw error;
+        document.getElementById("gxBookPublishForm").reset(); gxSetStatus("gxBookStatus", "Book published successfully."); await gxLoadLibraryCategory(); if (typeof loadGXProfilePosts === "function") loadGXProfilePosts();
+    } catch (error) { console.error(error); gxSetStatus("gxBookStatus", "Publish failed: " + error.message, true); }
+    finally { if (btn) btn.disabled = false; }
+}
+async function gxPublishResource(event) {
+    event.preventDefault();
+    if (!currentUser) return gxSetStatus("gxResourceStatus", "Sign in first.", true);
+    const files = [...document.getElementById("gxResourceFile").files]; const cover = document.getElementById("gxResourceCover").files[0];
+    if (!files.length) return gxSetStatus("gxResourceStatus", "Choose a PDF or image.", true);
+    const category = gxPublishKind === "novels" ? "novels" : "past_questions";
+    const isPdfSelection = files.map(file => file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"));
+    if (isPdfSelection.some(Boolean) && !isPdfSelection.every(Boolean)) return gxSetStatus("gxResourceStatus", "Upload either one PDF or a group of pictures at a time.", true);
+    if (isPdfSelection.every(Boolean) && files.length > 1) return gxSetStatus("gxResourceStatus", "Upload one PDF at a time, or select multiple pictures.", true);
+    const btn = event.submitter; if (btn) btn.disabled = true;
+    try {
+        gxSetStatus("gxResourceStatus", "Uploading " + files.length + " file(s)…");
+        const coverPath = cover ? await gxUploadLibraryFile(cover, "covers") : null;
+        const groupId = crypto.randomUUID();
+        const rows = [];
+        for (const file of files) {
+            const storagePath = await gxUploadLibraryFile(file, category);
+            const fileKind = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf") ? "pdf" : "image";
+            rows.push({ resource_group_id: groupId, category, title: document.getElementById("gxResourceTitle").value.trim(), subject: document.getElementById("gxResourceSubject").value.trim(), description: document.getElementById("gxResourceDescription").value.trim(), storage_path: storagePath, cover_path: coverPath, file_kind: fileKind, original_filename: file.name, file_size: file.size, uploader_id: currentUser.id, is_published: true });
+        }
+        const { error } = await db.from("gx_library_resources").insert(rows);
+        if (error) throw error;
+        document.getElementById("gxResourcePublishForm").reset(); gxSetStatus("gxResourceStatus", "Published successfully."); gxSetLibraryTab(category);
+    } catch (error) { gxSetStatus("gxResourceStatus", "Publish failed: " + error.message, true); }
+    finally { if (btn) btn.disabled = false; }
+}
+async function gxSaveFictionDraft(publish = false) {
+    if (!currentUser) throw new Error("Sign in first.");
+    const title = document.getElementById("gxFictionTitle").value.trim();
+    const body = document.getElementById("gxFictionBody").value.trim();
+    if (!title || !body) throw new Error("Enter a story title and chapter text.");
+    const cover = document.getElementById("gxFictionCover").files[0];
+    let coverPath = null;
+    if (cover) coverPath = await gxUploadLibraryFile(cover, "fiction-covers");
+    let storyId = gxEditingDraftId;
+    if (storyId) {
+        const update = await db.from("gx_fiction_stories").update({ title, genre: document.getElementById("gxFictionGenre").value.trim(), description: document.getElementById("gxFictionDescription").value.trim(), ...(coverPath ? { cover_path: coverPath } : {}), is_published: publish, updated_at: new Date().toISOString() }).eq("id", storyId).eq("author_id", currentUser.id);
+        if (update.error) throw update.error;
+        const { error: chapterError } = await db.from("gx_fiction_chapters").upsert({ story_id: storyId, author_id: currentUser.id, chapter_number: 1, title: document.getElementById("gxFictionChapterTitle").value.trim() || "Chapter 1", body, is_published: publish }, { onConflict: "story_id,chapter_number" });
+        if (chapterError) throw chapterError;
+    } else {
+        const { data, error } = await db.from("gx_fiction_stories").insert({ author_id: currentUser.id, title, genre: document.getElementById("gxFictionGenre").value.trim(), description: document.getElementById("gxFictionDescription").value.trim(), cover_path: coverPath, is_published: publish }).select("id").single();
+        if (error) throw error; storyId = data.id;
+        const { error: chapterError } = await db.from("gx_fiction_chapters").insert({ story_id: storyId, author_id: currentUser.id, chapter_number: 1, title: document.getElementById("gxFictionChapterTitle").value.trim() || "Chapter 1", body, is_published: publish });
+        if (chapterError) throw chapterError;
+    }
+    gxEditingDraftId = storyId;
+    return storyId;
+}
+async function gxOpenFictionStory(storyId) {
+    const { data: story, error } = await db.from("gx_fiction_stories").select("id,title,genre,description,author_id").eq("id", storyId).single();
+    if (error) { alert(error.message); return; }
+    const { data: chapters, error: chapterError } = await db.from("gx_fiction_chapters").select("id,chapter_number,title,body").eq("story_id", storyId).eq("is_published", true).order("chapter_number", { ascending: true });
+    if (chapterError) { alert(chapterError.message); return; }
+    const el = gxReaderElements(); el.page.hidden = false; document.body.classList.add("gx-reader-open");
+    el.title.textContent = story.title; el.meta.textContent = (story.genre || "Written Fiction") + " · " + chapters.length + " chapters";
+    el.label.textContent = "Chapter 1 of " + chapters.length; el.prev.disabled = true; el.next.disabled = chapters.length <= 1;
+    gxReaderState = { ...gxReaderState, doc: { id: story.id, title: story.title, author_id: story.author_id, category: "fiction", kind: "fiction", storage_path: "" }, fictionChapters: chapters, fictionIndex: 0, url: null, pdf: null, origin: "library" };
+    try { if (currentUser) localStorage.setItem("gx_last_view_" + currentUser.id, JSON.stringify({ view: "reader", document_id: String(story.id), document_type: "fiction", title: story.title, storage_path: "", origin: "library" })); } catch (_) {}
+    const savedChapter = await gxLoadSavedPage(gxReaderState.doc);
+    gxReaderState.fictionIndex = Math.min(chapters.length - 1, Math.max(0, savedChapter - 1));
+    gxRenderFictionChapter();
+}
+function gxRenderFictionChapter() {
+    const el = gxReaderElements(); const chapters = gxReaderState.fictionChapters || []; const i = gxReaderState.fictionIndex || 0; const chapter = chapters[i];
+    if (!chapter) return;
+    el.label.textContent = "Chapter " + (i + 1) + " of " + chapters.length; el.prev.disabled = i <= 0; el.next.disabled = i >= chapters.length - 1;
+    el.content.innerHTML = `<article class="gx-fiction-reading"><h2>${escapeHTML(chapter.title || "Chapter " + (i + 1))}</h2><div>${escapeHTML(chapter.body || "").replace(/\n/g, "<br>")}</div></article>`;
+}
+
+// Hook up expanded Library UI.
+document.querySelectorAll("[data-library-tab]").forEach(btn => btn.addEventListener("click", () => gxSetLibraryTab(btn.dataset.libraryTab)));
+document.querySelectorAll("[data-publish-kind]").forEach(btn => btn.addEventListener("click", () => gxSetPublishKind(btn.dataset.publishKind)));
+document.getElementById("gxTogglePublish")?.addEventListener("click", () => { const panel = document.getElementById("gxLibraryPublishPanel"); panel.hidden = !panel.hidden; document.getElementById("gxTogglePublish").setAttribute("aria-expanded", String(!panel.hidden)); });
+document.getElementById("gxBookPublishForm")?.addEventListener("submit", gxPublishBook);
+document.getElementById("gxResourcePublishForm")?.addEventListener("submit", gxPublishResource);
+document.getElementById("gxSaveFictionDraft")?.addEventListener("click", async () => { try { await gxSaveFictionDraft(false); gxSetStatus("gxFictionStatus", "Draft saved. You can return and continue editing it."); } catch (e) { gxSetStatus("gxFictionStatus", e.message, true); } });
+document.getElementById("gxFictionPublishForm")?.addEventListener("submit", async event => { event.preventDefault(); const btn = event.submitter; if (btn) btn.disabled = true; try { await gxSaveFictionDraft(true); gxEditingDraftId = null; document.getElementById("gxFictionPublishForm").reset(); gxSetStatus("gxFictionStatus", "Story published."); gxSetLibraryTab("fiction"); gxLoadMyFictionDrafts(); } catch (e) { gxSetStatus("gxFictionStatus", "Could not publish: " + e.message, true); } finally { if (btn) btn.disabled = false; } });
+document.getElementById("gxLibrarySearch")?.addEventListener("input", () => gxLoadLibraryCategory());
+document.getElementById("gxLibraryItems")?.addEventListener("click", async event => {
+    const bookBtn = event.target.closest("[data-gx-open-book]");
+    if (bookBtn) { const doc = documents.find(x => String(x.id) === String(bookBtn.dataset.gxOpenBook)); if (doc) await openPdfReader({ ...doc, category: "books" }, getPublicPdfUrl(doc.storage_path), { origin: "library" }); return; }
+    const resourceBtn = event.target.closest("[data-gx-open-resource]");
+    if (resourceBtn) { const category = gxLibraryActiveTab; const doc = gxLibraryCache[category].find(x => String(x.id) === String(resourceBtn.dataset.gxOpenResource)); if (!doc) return; if (doc.file_kind === "image") { const { data: siblings } = await db.from("gx_library_resources").select("id,storage_path").eq("resource_group_id", doc.resource_group_id).order("created_at", { ascending: true }); const urls = (siblings || [{ storage_path: doc.storage_path }]).map(row => gxPublicAsset(row.storage_path)); gxOpenImageReader({ ...doc, category }, urls); } else await openPdfReader({ ...doc, category }, gxPublicAsset(doc.storage_path)); return; }
+    const savedToggle = event.target.closest("[data-gx-toggle-saved-fiction]");
+    if (savedToggle) {
+        const list = document.getElementById("gxSavedFictionList");
+        if (!list) return;
+        list.hidden = !list.hidden;
+        if (!list.hidden) {
+            const { data: bookmarks } = await db.from("gx_fiction_bookmarks").select("story_id").eq("user_id", currentUser.id).order("created_at", { ascending: false });
+            const ids = (bookmarks || []).map(row => row.story_id);
+            if (!ids.length) list.innerHTML = '<p class="gx-no-drafts">You have not saved any stories yet.</p>';
+            else { const { data: savedStories } = await db.from("gx_fiction_stories").select("*").in("id", ids).eq("is_published", true); list.innerHTML = (savedStories || []).map(gxFictionCard).join("") || '<p class="gx-no-drafts">No saved stories are available.</p>'; }
+        }
+        return;
+    }
+    const fictionBtn = event.target.closest("[data-gx-open-fiction]"); if (fictionBtn) await gxOpenFictionStory(fictionBtn.dataset.gxOpenFiction);
+});
+document.getElementById("gxContinueReadingList")?.addEventListener("click", async event => {
+    const btn = event.target.closest("[data-gx-continue]"); if (!btn) return;
+    const type = btn.dataset.gxContinueType; const id = btn.dataset.gxContinue;
+    if (type === "fiction") { await gxOpenFictionStory(id); return; }
+    if (type === "books") { const doc = documents.find(x => String(x.id) === String(id)); if (doc) await openPdfReader({ ...doc, category: "books" }, getPublicPdfUrl(doc.storage_path)); else { const { data } = await db.from("published_pdfs_with_authors").select("*").eq("id", id).maybeSingle(); if (data) await openPdfReader({ ...data, category: "books" }, getPublicPdfUrl(data.storage_path)); } }
+    else { const { data } = await db.from("gx_library_resources").select("*").eq("id", id).maybeSingle(); if (data) { if (data.file_kind === "image") { const { data: siblings } = await db.from("gx_library_resources").select("id,storage_path").eq("resource_group_id", data.resource_group_id).order("created_at", { ascending: true }); gxOpenImageReader({ ...data, category: type }, (siblings || [data]).map(row => gxPublicAsset(row.storage_path))); } else await openPdfReader({ ...data, category: type }, gxPublicAsset(data.storage_path)); } }
+});
+
+// Make the existing Profile > Books grid open the same full-screen reader.
+const gxProfileGrid = document.getElementById("gxProfilePostsGrid");
+if (gxProfileGrid) gxProfileGrid.addEventListener("click", async event => {
+    const tile = event.target.closest("[data-profile-open-book]");
+    if (!tile) return;
+    const book = (gxProfileState.books || []).find(item => String(item.id) === String(tile.dataset.profileOpenBook));
+    if (!book || !book.storage_path) { alert("This book file is unavailable."); return; }
+    await openPdfReader({ ...book, category: "books" }, getPublicPdfUrl(book.storage_path), { origin: "profile" });
+});
+
+// Restore reading controls for fiction chapters as well.
+const gxOriginalReaderNext = document.getElementById("gxReaderNext");
+const gxOriginalReaderPrev = document.getElementById("gxReaderPrev");
+// Chapter navigation is handled by the reader toolbar when a fiction story is active.
+gxOriginalReaderNext?.addEventListener("click", () => { if (gxReaderState.doc?.kind === "fiction") { gxReaderState.fictionIndex = Math.min(gxReaderState.fictionChapters.length - 1, gxReaderState.fictionIndex + 1); gxRenderFictionChapter(); } });
+gxOriginalReaderPrev?.addEventListener("click", () => { if (gxReaderState.doc?.kind === "fiction") { gxReaderState.fictionIndex = Math.max(0, gxReaderState.fictionIndex - 1); gxRenderFictionChapter(); } });
+
+// Existing session wrapper: refresh the Library data after a session is restored.
+const gxOriginalUpdateAppSession = updateAppSession;
+let gxRestoredSessionUser = null;
+updateAppSession = async function(session) {
+    await gxOriginalUpdateAppSession(session);
+    if (!session?.user) { window.__gxUserId = null; gxRestoredSessionUser = null; return; }
+    window.__gxUserId = session.user.id;
+    await gxLoadContinueReading();
+    if (gxRestoredSessionUser === session.user.id) return;
+    gxRestoredSessionUser = session.user.id;
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem("gx_last_view_" + session.user.id) || "null"); } catch (_) {}
+    const validViews = ["home", "library", "bot", "arena", "store", "wallet", "profile", "messages", "profileSettings", "accountOptions", "settingDetail"];
+    if (saved?.view === "reader" && saved.document_type === "fiction" && saved.document_id) {
+        await gxOpenFictionStory(saved.document_id);
+    } else if (saved?.view === "reader" && saved.storage_path) {
+        const doc = { id: saved.document_id, title: saved.title, category: saved.document_type || "books", storage_path: saved.storage_path };
+        const url = getPublicPdfUrl(saved.storage_path);
+        if (doc.category === "past_questions" || doc.category === "novels") {
+            try {
+                const { data } = await db.from("gx_library_resources").select("*").eq("id", doc.id).maybeSingle();
+                if (data?.file_kind === "image") {
+                    const { data: siblings } = await db.from("gx_library_resources").select("id,storage_path").eq("resource_group_id", data.resource_group_id).order("created_at", { ascending: true });
+                    gxOpenImageReader({ ...data, category: doc.category }, (siblings || [data]).map(row => gxPublicAsset(row.storage_path)), { origin: saved.origin });
+                } else await openPdfReader(doc, url, { origin: saved.origin });
+            } catch (_) { await openPdfReader(doc, url, { origin: saved.origin }); }
+        } else await openPdfReader(doc, url, { origin: saved.origin });
+    } else if (saved?.view && validViews.includes(saved.view) && typeof window.switchTab === "function") {
+        window.switchTab(saved.view);
+        if (saved.view === "library") {
+            let tab = "books"; try { tab = localStorage.getItem("gx_library_tab_" + session.user.id) || "books"; } catch (_) {}
+            gxSetLibraryTab(["books", "past_questions", "novels", "fiction"].includes(tab) ? tab : "books");
+        }
+        if (saved.view === "profile") {
+            let tab = "posts"; try { tab = localStorage.getItem("gx_profile_tab_" + session.user.id) || "posts"; } catch (_) {}
+            gxProfileState.tab = ["posts", "saved", "media", "books"].includes(tab) ? tab : "posts";
+            document.querySelectorAll("[data-profile-tab]").forEach(button => { const active = button.dataset.profileTab === gxProfileState.tab; button.classList.toggle("active", active); button.setAttribute("aria-selected", String(active)); });
+            gxRenderProfileGrid();
+        }
+        if (saved.view === "messages" && saved.conversation_id && typeof window.gxRestoreDMConversation === "function") setTimeout(() => window.gxRestoreDMConversation(saved.conversation_id), 250);
+        if (saved.scrollY) setTimeout(() => window.scrollTo(0, Number(saved.scrollY) || 0), 80);
+    }
+};
+
+// Fiction drafts, chapter management and reader engagement.
+async function gxLoadMyFictionDrafts() {
+    const target = document.getElementById("gxMyFictionDrafts");
+    if (!target || !currentUser) return;
+    try {
+        const { data, error } = await db.from("gx_fiction_stories").select("id,title,genre,updated_at").eq("author_id", currentUser.id).eq("is_published", false).order("updated_at", { ascending: false });
+        if (error) throw error;
+        gxLibraryCache.drafts = data || [];
+        target.innerHTML = data?.length ? '<h4>Your drafts</h4>' + data.map(d => `<button type="button" class="gx-draft-item" data-gx-edit-draft="${escapeHTML(d.id)}"><span><b>${escapeHTML(d.title)}</b><small>${escapeHTML(d.genre || "Uncategorized")}</small></span><em>Continue editing →</em></button>`).join("") : '<p class="gx-no-drafts">Your saved fiction drafts will appear here.</p>';
+    } catch (error) { target.innerHTML = '<p class="gx-no-drafts">Drafts unavailable until the Library SQL is installed.</p>'; }
+}
+document.getElementById("gxMyFictionDrafts")?.addEventListener("click", async event => {
+    const btn = event.target.closest("[data-gx-edit-draft]"); if (!btn) return;
+    const id = btn.dataset.gxEditDraft;
+    const { data: story, error } = await db.from("gx_fiction_stories").select("*").eq("id", id).eq("author_id", currentUser.id).single();
+    if (error) return gxSetStatus("gxFictionStatus", error.message, true);
+    const { data: chapter } = await db.from("gx_fiction_chapters").select("*").eq("story_id", id).order("chapter_number", { ascending: true }).limit(1).maybeSingle();
+    gxEditingDraftId = id;
+    document.getElementById("gxFictionTitle").value = story.title || "";
+    document.getElementById("gxFictionGenre").value = story.genre || "";
+    document.getElementById("gxFictionDescription").value = story.description || "";
+    document.getElementById("gxFictionChapterTitle").value = chapter?.title || "Chapter 1";
+    document.getElementById("gxFictionBody").value = chapter?.body || "";
+    gxSetPublishKind("fiction");
+    document.getElementById("gxLibraryPublishPanel").hidden = false;
+    document.getElementById("gxTogglePublish")?.setAttribute("aria-expanded", "true");
+    gxSetStatus("gxFictionStatus", "Draft loaded. Continue writing below.");
+});
+
+async function gxLoadFictionEngagement(storyId) {
+    const area = document.getElementById("gxFictionEngagement");
+    if (!area) return;
+    const story = gxReaderState.doc;
+    const authorId = story?.author_id;
+    const [{ count: likes }, { data: myLike }, { data: myBookmark }, { data: comments }, { data: reviews }, { data: myFollow }] = await Promise.all([
+        db.from("gx_fiction_likes").select("story_id", { count: "exact", head: true }).eq("story_id", storyId),
+        currentUser ? db.from("gx_fiction_likes").select("story_id").eq("story_id", storyId).eq("user_id", currentUser.id).maybeSingle() : Promise.resolve({ data: null }),
+        currentUser ? db.from("gx_fiction_bookmarks").select("story_id").eq("story_id", storyId).eq("user_id", currentUser.id).maybeSingle() : Promise.resolve({ data: null }),
+        db.from("gx_fiction_comments").select("id,user_id,content,created_at").eq("story_id", storyId).order("created_at", { ascending: true }).limit(40),
+        db.from("gx_fiction_reviews").select("id,user_id,rating,review,created_at").eq("story_id", storyId).order("created_at", { ascending: false }).limit(30),
+        currentUser && authorId && authorId !== currentUser.id ? db.from("gx_follows").select("follower_id").eq("follower_id", currentUser.id).eq("following_id", authorId).maybeSingle() : Promise.resolve({ data: null })
+    ]);
+    const commentRows = comments || [];
+    const reviewRows = reviews || [];
+    area.innerHTML = `<div class="gx-fiction-actions"><button type="button" data-fiction-like>${myLike ? "♥ Liked" : "♡ Like"} · ${likes || 0}</button><button type="button" data-fiction-bookmark>${myBookmark ? "▣ Saved" : "▱ Save"}</button>${authorId ? `<button type="button" data-fiction-author>Author profile</button>` : ""}${authorId && currentUser && authorId !== currentUser.id ? `<button type="button" data-fiction-follow>${myFollow ? "Following" : "＋ Follow author"}</button>` : ""}</div><div class="gx-fiction-reviews"><h3>Reader reviews (${reviewRows.length})</h3>${reviewRows.map(r => `<p><b>${Number(r.rating)}/5 ★</b> ${escapeHTML(r.review || "")}</p>`).join("") || '<p class="gx-no-drafts">No reviews yet.</p>'}${currentUser ? '<form data-fiction-review-form><select name="rating" aria-label="Rating"><option value="5">5 stars</option><option value="4">4 stars</option><option value="3">3 stars</option><option value="2">2 stars</option><option value="1">1 star</option></select><input name="review" maxlength="2000" placeholder="Write a review…" required><button type="submit">Review</button></form>' : ""}</div><div class="gx-fiction-comments"><h3>Discussion (${commentRows.length})</h3><div class="gx-fiction-comment-list">${commentRows.map(c => `<p><b>Student</b> ${escapeHTML(c.content)}</p>`).join("") || '<p class="gx-no-drafts">No comments yet.</p>'}</div>${currentUser ? '<form data-fiction-comment-form><input name="comment" maxlength="3000" placeholder="Write a comment…" required><button type="submit">Post</button></form>' : ""}</div>`;
+}
+
+document.getElementById("gxReaderContent")?.addEventListener("click", async event => {
+    const storyId = gxReaderState.doc?.kind === "fiction" ? gxReaderState.doc.id : null;
+    if (!storyId) return;
+    if (event.target.closest("[data-fiction-like]")) {
+        const existing = await db.from("gx_fiction_likes").select("story_id").eq("story_id", storyId).eq("user_id", currentUser.id).maybeSingle();
+        if (existing.data) await db.from("gx_fiction_likes").delete().eq("story_id", storyId).eq("user_id", currentUser.id);
+        else await db.from("gx_fiction_likes").insert({ story_id: storyId, user_id: currentUser.id });
+        await gxLoadFictionEngagement(storyId);
+    }
+    if (event.target.closest("[data-fiction-bookmark]")) {
+        const existing = await db.from("gx_fiction_bookmarks").select("story_id").eq("story_id", storyId).eq("user_id", currentUser.id).maybeSingle();
+        if (existing.data) await db.from("gx_fiction_bookmarks").delete().eq("story_id", storyId).eq("user_id", currentUser.id);
+        else await db.from("gx_fiction_bookmarks").insert({ story_id: storyId, user_id: currentUser.id });
+        await gxLoadFictionEngagement(storyId);
+    }
+    if (event.target.closest("[data-fiction-author]")) {
+        if (gxReaderState.doc.author_id) { const authorId = gxReaderState.doc.author_id; gxCloseReader(); await openPublicStudentProfile(authorId); }
+    }
+    if (event.target.closest("[data-fiction-follow]")) {
+        const authorId = gxReaderState.doc.author_id;
+        const existing = await db.from("gx_follows").select("follower_id").eq("follower_id", currentUser.id).eq("following_id", authorId).maybeSingle();
+        if (existing.data) await db.from("gx_follows").delete().eq("follower_id", currentUser.id).eq("following_id", authorId);
+        else await db.from("gx_follows").insert({ follower_id: currentUser.id, following_id: authorId });
+        await gxLoadFictionEngagement(storyId);
+    }
+    if (event.target.closest("[data-gx-add-chapter]")) gxShowChapterEditor(false);
+    if (event.target.closest("[data-gx-edit-chapter]")) gxShowChapterEditor(true);
+});
+document.getElementById("gxReaderContent")?.addEventListener("submit", async event => {
+    if (!event.target.matches("[data-fiction-comment-form]") && !event.target.matches("[data-fiction-review-form]")) return;
+    event.preventDefault();
+    if (!currentUser) return;
+    if (event.target.matches("[data-fiction-comment-form]")) {
+        const content = event.target.elements.comment.value.trim(); if (!content) return;
+        const { error } = await db.from("gx_fiction_comments").insert({ story_id: gxReaderState.doc.id, user_id: currentUser.id, content });
+        if (error) alert(error.message); else await gxLoadFictionEngagement(gxReaderState.doc.id);
+    } else {
+        const review = event.target.elements.review.value.trim(); if (!review) return;
+        const { error } = await db.from("gx_fiction_reviews").upsert({ story_id: gxReaderState.doc.id, user_id: currentUser.id, rating: Number(event.target.elements.rating.value), review }, { onConflict: "story_id,user_id" });
+        if (error) alert(error.message); else await gxLoadFictionEngagement(gxReaderState.doc.id);
+    }
+});
+
+function gxShowChapterEditor(editing) {
+    const content = document.getElementById("gxReaderContent");
+    const chapters = gxReaderState.fictionChapters || [];
+    const current = chapters[gxReaderState.fictionIndex || 0];
+    const number = editing ? current.chapter_number : (Math.max(0, ...chapters.map(c => Number(c.chapter_number))) + 1);
+    content.insertAdjacentHTML("beforeend", `<form class="gx-chapter-editor" data-gx-chapter-form data-mode="${editing ? "edit" : "new"}" data-chapter-number="${number}"><h3>${editing ? "Edit chapter" : "Add a chapter"}</h3><input name="chapterTitle" maxlength="180" required value="${editing ? escapeHTML(current.title || "") : "Chapter " + number}" placeholder="Chapter title"><textarea name="chapterBody" rows="12" required minlength="20" placeholder="Write your chapter…">${editing ? escapeHTML(current.body || "") : ""}</textarea><div><button type="button" data-gx-cancel-chapter>Cancel</button><button type="submit">Save chapter</button></div></form>`);
+}
+document.getElementById("gxReaderContent")?.addEventListener("click", event => { if (event.target.closest("[data-gx-cancel-chapter]")) event.target.closest("[data-gx-chapter-form]")?.remove(); });
+document.getElementById("gxReaderContent")?.addEventListener("submit", async event => {
+    if (!event.target.matches("[data-gx-chapter-form]")) return;
+    event.preventDefault();
+    const form = event.target;
+    const chapterNumber = Number(form.dataset.chapterNumber);
+    const payload = { story_id: gxReaderState.doc.id, author_id: currentUser.id, chapter_number: chapterNumber, title: form.elements.chapterTitle.value.trim(), body: form.elements.chapterBody.value.trim(), is_published: true };
+    const { error } = await db.from("gx_fiction_chapters").upsert(payload, { onConflict: "story_id,chapter_number" });
+    if (error) { alert(error.message); return; }
+    const { data } = await db.from("gx_fiction_chapters").select("id,chapter_number,title,body").eq("story_id", gxReaderState.doc.id).eq("is_published", true).order("chapter_number", { ascending: true });
+    gxReaderState.fictionChapters = data || []; gxReaderState.fictionIndex = Math.max(0, gxReaderState.fictionChapters.findIndex(c => c.chapter_number === chapterNumber)); gxRenderFictionChapter();
+});
+
+// Replace the fiction renderer with the chapter and engagement controls.
+gxRenderFictionChapter = function() {
+    const el = gxReaderElements(); const chapters = gxReaderState.fictionChapters || []; const i = gxReaderState.fictionIndex || 0; const chapter = chapters[i];
+    if (!chapter) return;
+    el.label.textContent = "Chapter " + (i + 1) + " of " + chapters.length; el.prev.disabled = i <= 0; el.next.disabled = i >= chapters.length - 1;
+    const isAuthor = currentUser && currentUser.id === gxReaderState.doc.author_id;
+    el.content.innerHTML = `<article class="gx-fiction-reading"><h2>${escapeHTML(chapter.title || "Chapter " + (i + 1))}</h2><div>${escapeHTML(chapter.body || "").replace(/\n/g, "<br>")}</div>${isAuthor ? '<div class="gx-chapter-actions"><button type="button" data-gx-edit-chapter>Edit this chapter</button><button type="button" data-gx-add-chapter>＋ Add chapter</button></div>' : ""}<section id="gxFictionEngagement" class="gx-fiction-engagement"></section></article>`;
+    gxLoadFictionEngagement(gxReaderState.doc.id);
+    gxScheduleProgressSave();
+};
+
+// Load draft list after login and when opening the publishing panel.
+document.getElementById("gxTogglePublish")?.addEventListener("click", gxLoadMyFictionDrafts);
+
+// Auto-save unfinished fiction while the writer is typing.
+let gxDraftAutosaveTimer = null;
+["gxFictionTitle", "gxFictionGenre", "gxFictionDescription", "gxFictionChapterTitle", "gxFictionBody"].forEach(id => {
+    document.getElementById(id)?.addEventListener("input", () => {
+        clearTimeout(gxDraftAutosaveTimer);
+        gxDraftAutosaveTimer = setTimeout(async () => {
+            const title = document.getElementById("gxFictionTitle")?.value.trim();
+            const body = document.getElementById("gxFictionBody")?.value.trim();
+            if (!currentUser || !title || !body || body.length < 20) return;
+            try {
+                gxSetStatus("gxFictionStatus", "Saving draft…");
+                await gxSaveFictionDraft(false);
+                gxSetStatus("gxFictionStatus", "Draft saved automatically.");
+                await gxLoadMyFictionDrafts();
+            } catch (error) { console.warn("Draft autosave:", error.message); }
+        }, 1800);
+    });
+});
+
+// Persist the active GRADE X page and its scroll position while the user browses.
+let gxScrollSaveTimer = null;
+window.addEventListener("scroll", () => {
+    if (!currentUser || document.getElementById("gxReaderPage")?.hidden === false) return;
+    clearTimeout(gxScrollSaveTimer);
+    gxScrollSaveTimer = setTimeout(() => {
+        if (!currentUser || !document.getElementById("gxReaderPage")?.hidden) return;
+        const map = [["viewHome", "home"], ["viewLibrary", "library"], ["viewBot", "bot"], ["viewArena", "arena"], ["viewStore", "store"], ["viewWallet", "wallet"], ["viewProfile", "profile"], ["viewMessages", "messages"]];
+        const active = map.find(([id]) => { const node = document.getElementById(id); return node && !node.hidden; });
+        if (!active) return;
+        let previous = {};
+        try { previous = JSON.parse(localStorage.getItem("gx_last_view_" + currentUser.id) || "{}"); } catch (_) {}
+        const state = { view: active[1], scrollY: window.scrollY || 0 };
+        if (active[1] === "messages" && previous.conversation_id && !document.getElementById("igChatScreen")?.hidden) state.conversation_id = previous.conversation_id;
+        try { localStorage.setItem("gx_last_view_" + currentUser.id, JSON.stringify(state)); } catch (_) {}
+    }, 450);
+}, { passive: true });
