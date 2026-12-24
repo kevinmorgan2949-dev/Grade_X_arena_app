@@ -1448,3 +1448,70 @@ body.gx-reader-open { overflow:hidden !important; }
 .gx-reader-pdf-page { display:flex; align-items:center; justify-content:center; width:100%; max-width:1050px; min-height:480px; margin:0 auto 14px; padding:8px; border-radius:5px; background:#fff; color:#332744; box-shadow:0 5px 25px rgba(0,0,0,.35); scroll-margin-top:10px; }
 .gx-reader-pdf-page > span { color:#49345f; font-size:12px; }
 .gx-reader-pdf-page canvas { display:block; max-width:100%; height:auto !important; }
+/* GRADE X chat redesign */
+#viewMessages .gx-dm-inbox-header,#viewMessages .gx-dm-section-label,#viewMessages .gx-dm-date-divider,#viewMessages .gx-dm-chat-actions,#viewMessages .gx-dm-compose-hint{display:none}
+#viewMessages .gx-dm-title-row{padding:calc(16px + env(safe-area-inset-top)) 16px 4px}
+#viewMessages .gx-dm-title-row h2{margin:0;font-size:26px}
+#viewMessages .gx-dm-search-wrap{margin:10px 16px 12px}
+#viewMessages .gx-dm-conversation[hidden]{display:none}
+#viewMessages .gx-dm-conversation{border:0;min-height:72px;gap:14px}
+#viewMessages .gx-dm-avatar{flex-basis:48px;width:48px;height:48px;border-radius:17px}
+#viewMessages .gx-dm-conversation small{font-size:13px}
+#viewMessages .has-unread .gx-dm-student-details small{color:var(--text);font-weight:700}
+#viewMessages .has-unread .gx-dm-conversation-meta>small{color:var(--purple-light)}
+#viewMessages .gx-dm-chat:not([hidden]){position:fixed;inset:0;z-index:2000;width:100%;max-width:600px;height:100dvh;min-height:0;margin:auto;border:0;border-radius:0;background:var(--bg)}
+#viewMessages .gx-dm-chat-header{padding-top:calc(12px + env(safe-area-inset-top))}
+#viewMessages .gx-dm-chat-avatar{border-radius:15px}
+#viewMessages .gx-dm-messages{gap:6px;min-height:0;scroll-behavior:auto}
+#viewMessages .gx-dm-bubble{max-width:78%;border-radius:20px;flex-shrink:0}
+#viewMessages .gx-dm-bubble-incoming{border-bottom-left-radius:6px}
+#viewMessages .gx-dm-bubble-outgoing{border-bottom-right-radius:6px}
+#viewMessages .gx-dm-bubble small{font-size:11px}
+#viewMessages .gx-dm-receipt{display:inline;margin:0;color:rgba(255,255,255,.75);font-size:11px;letter-spacing:-3px;padding-right:3px}
+#viewMessages .gx-dm-receipt.is-read{color:#ff7a93}
+#viewMessages .gx-dm-compose{padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--bg)}
+#viewMessages .gx-dm-compose-shell{align-items:flex-end}
+#viewMessages .gx-dm-compose-shell textarea{flex:1;min-width:0;resize:none;border:0;outline:0;background:transparent;color:var(--text);font:inherit;font-size:16px;line-height:22px;padding:10px 0;max-height:120px}
+
+/* Chats list: less boxed-in */
+#viewMessages .gx-dm-inbox{border:0;border-radius:0;background:transparent;box-shadow:none}
+#viewMessages .gx-dm-search-wrap{height:50px;min-height:0;margin:12px 14px;padding:0 16px;border:0;border-radius:25px;background:var(--surface);display:flex;align-items:center;gap:10px}
+#viewMessages .gx-dm-search-wrap svg{position:static;transform:none;flex:none;width:18px;height:18px}
+#viewMessages .gx-dm-search-wrap input{flex:1;min-width:0;height:100%;min-height:0;margin:0;padding:0;border:0;background:transparent;box-shadow:none}
+#viewMessages .gx-dm-tabs{gap:8px;overflow-x:auto;padding:0 14px 10px}
+#viewMessages .gx-dm-tabs button{flex:0 0 auto;min-height:32px;margin:0;padding:0 16px;border:1px solid var(--border);border-radius:20px;background:transparent;box-shadow:none}
+#viewMessages .gx-dm-tabs button.active{background:var(--surface-light);color:var(--text)}
+#viewMessages .gx-dm-conversation-list{padding:0 0 90px}
+#viewMessages .gx-dm-conversation{margin:0;min-height:74px;padding:11px 14px;border:0;border-radius:0;background:transparent;box-shadow:none}
+#viewMessages .gx-dm-conversation:active{background:var(--surface)}
+
+/* WhatsApp-style chat list */
+#viewMessages .gx-dm-title-row{display:none}
+#viewMessages .gx-dm-inbox-header{display:block;padding:0;border:0}
+#viewMessages .gx-dm-brand-mark,#viewMessages #gxDMSearchToggle{display:none}
+#viewMessages #gxDMCompose{position:fixed;right:18px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:50;width:56px;height:56px;border:0;border-radius:18px;background:var(--purple);color:#fff}
+#viewMessages .gx-dm-avatar{flex-basis:52px;width:52px;height:52px;border:0;border-radius:50%}
+#viewMessages .gx-dm-student-details{flex:1;min-width:0}
+#viewMessages .gx-dm-student-details strong,#viewMessages .gx-dm-student-details small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#viewMessages .gx-dm-student-details strong{font-size:16px}
+#viewMessages .gx-dm-student-details small{font-size:14px;color:var(--muted)}
+#viewMessages .gx-tick{margin-right:7px;letter-spacing:-3px}
+#viewMessages .gx-tick.is-read{color:#ff7a93}
+
+/* Messages takes over the whole screen */
+body:has(#viewMessages:not([hidden])) .ig-topbar,
+body:has(#viewMessages:not([hidden])) .ig-bottom-nav{display:none!important}
+#viewMessages .gx-dm-inbox-header{display:flex;justify-content:flex-start;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 10px 0}
+#viewMessages .gx-dm-inbox-header h2{margin:0;font-size:22px}
+#viewMessages .gx-dm-exit{display:grid;place-items:center;width:40px;height:40px;padding:0;border:0;background:none;color:var(--text)}
+#viewMessages #gxDMCompose{bottom:calc(20px + env(safe-area-inset-bottom))}
+
+/* Stories and highlights */
+.gx-circle{overflow:hidden}
+.gx-circle img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.ig-story-avatar{position:relative}
+.gx-add{position:absolute;right:0;bottom:0;width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:var(--purple);font-size:13px}
+.gx-story-viewer{position:fixed;inset:0;z-index:5000;background:#000;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.gx-story-viewer img{flex:1;min-height:0;width:100%;object-fit:contain}
+.gx-story-viewer div{display:flex;justify-content:space-around;padding:12px}
+.gx-story-viewer button{border:0;background:none;color:#fff;font:inherit;padding:8px}

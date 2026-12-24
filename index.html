@@ -476,7 +476,7 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
   </div>
   <div class="ig-top-actions">
     <button class="ig-icon-btn" aria-label="Notifications" onclick="alert('No new notifications.')">♡</button>
-    <button class="ig-icon-btn" id="gxDMButton" aria-label="Messages">✈️</button>
+    <button class="ig-icon-btn" id="gxDMButton" aria-label="Messages"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 21l2-5.500A8.500 8.500 0 1 1 21 11.500Z"/></svg></button>
   </div>
 </header>
 
@@ -513,9 +513,9 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
       <div class="ig-stories">
         <div class="ig-story-item">
           <div class="ig-story-ring">
-            <div class="ig-story-avatar" data-open-view="create">＋</div>
+            <div class="ig-story-avatar">＋</div>
           </div>
-          <span style="font-size: 11px; color: var(--text-muted);">Your status</span>
+          <span style="font-size: 11px; color: var(--text-muted);">Your story</span>
         </div>
         <div class="ig-story-item">
           <div class="ig-story-ring"><div class="ig-story-avatar">🎓</div></div>
@@ -848,6 +848,8 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
     <section id="viewMessages" class="ig-view gx-messages-view" hidden>
       <div id="igInbox" class="gx-dm-inbox">
         <header class="gx-dm-inbox-header">
+          <button id="gxDMExit" class="gx-dm-exit" type="button" aria-label="Back to home" onclick="switchTab('home')"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+          <h2>Chats</h2>
           <div class="gx-dm-brand-mark" aria-label="GRADE X Arena"><span>GRADE</span><b>X</b></div>
           <div class="gx-dm-header-actions">
             <button class="gx-dm-icon-btn" id="gxDMCompose" type="button" aria-label="Find students" title="Find students">
@@ -858,10 +860,10 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
             </button>
           </div>
         </header>
-        <div class="gx-dm-title-row"><div><h2>Messages</h2><p>Your conversations, all in one place.</p></div></div>
+        <div class="gx-dm-title-row"><div><h2>Chats</h2></div></div>
         <div class="gx-dm-search-wrap" id="gxDMSearchWrap">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="7.2"/><path d="m16.2 16.2 4.3 4.3"/></svg>
-          <input type="search" id="gxDMSearch" placeholder="Search students by name or username..." autocomplete="off">
+          <input type="search" id="gxDMSearch" placeholder="Search friends" autocomplete="off">
         </div>
         <div id="gxDMStudentResults" class="gx-dm-results" hidden></div>
         <div class="gx-dm-section-label"><span>INBOX</span><span class="gx-dm-live-dot"></span></div>
@@ -887,7 +889,7 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
         </div>
         <form id="gxDMComposeForm" class="gx-dm-compose">
           <div class="gx-dm-compose-shell">
-            <input type="text" id="gxDMMessageInput" placeholder="Write a message..." autocomplete="off" maxlength="5000" required>
+            <textarea id="gxDMMessageInput" rows="1" placeholder="Message" aria-label="Message" maxlength="5000" required></textarea>
             <button type="submit" aria-label="Send message" title="Send message">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
             </button>
@@ -1058,6 +1060,7 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
 </script>
 
 <script src="app.js"></script>
+<script src="stories.js"></script>
 
 <script>
   // GRADE X application service worker. OneSignal uses its own worker under /onesignal/.
@@ -1070,6 +1073,18 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
       });
     });
   }
+</script>
+<script>
+  // Hide the top and bottom bars whenever Messages is open
+  (() => {
+    const view = document.getElementById("viewMessages");
+    const sync = () => document.querySelectorAll(".ig-topbar, .ig-bottom-nav").forEach(bar => {
+      if (view.hidden) bar.style.removeProperty("display");
+      else bar.style.setProperty("display", "none", "important");
+    });
+    new MutationObserver(sync).observe(view, { attributes: true, attributeFilter: ["hidden"] });
+    sync();
+  })();
 </script>
 </body>
 </html>

@@ -3119,13 +3119,15 @@ function gxOpenSettingDetail(key) {
   const tabs = document.createElement("div");
   tabs.className = "gx-dm-tabs";
   [
-    { id: "chats", label: "Chats" },
+    { id: "chats", label: "All" },
+    { id: "unread", label: "Unread" },
     { id: "requests", label: "Requests" }
   ].forEach(item => {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = item.label;
     button.dataset.dmFilter = item.id;
+    button.classList.toggle("active", item.id === activeFilter);
     button.addEventListener("click", () => {
       activeFilter = item.id;
       tabs.querySelectorAll("button").forEach(tab =>
@@ -3264,10 +3266,10 @@ function gxOpenSettingDetail(key) {
     await openConversation(conversationId);
   };
 
-  async function loadConversations() {
+  async function loadConversations(silent = false) {
     if (!currentUser) return;
-    conversationList.replaceChildren();
-    showStatus(conversationList, "Loading conversations...");
+    ensureLive();
+    if (!silent && !conversationList.querySelector(".gx-dm-conversation")) showStatus(conversationList, "Loading conversations...");
     const { data, error } = await db.from("gx_conversations").select("*")
       .or("user_a.eq." + currentUser.id + ",user_b.eq." + currentUser.id)
       .order("created_at", { ascending: false });
@@ -3280,13 +3282,15 @@ function gxOpenSettingDetail(key) {
     await renderConversationList();
   }
 
+  let renderRun = 0;
   async function renderConversationList() {
-    conversationList.replaceChildren();
+    const run = ++renderRun;
     const visible = conversations.filter(isVisibleInFilter);
     const requestCount = conversations.filter(isIncomingRequest).length;
     const requestTab = tabs.querySelector('[data-dm-filter="requests"]');
     if (requestTab) requestTab.textContent = requestCount ? "Requests (" + requestCount + ")" : "Requests";
     if (!visible.length) {
+      conversationList.replaceChildren();
       showStatus(conversationList, activeFilter === "requests"
         ? "No new message requests."
         : "No chats yet. Search for a student to start a conversation.");
@@ -3316,6 +3320,10 @@ function gxOpenSettingDetail(key) {
         }
       });
     }
+    if (run !== renderRun) return;
+    conversationList.replaceChildren();
+    const lastTime = c => Date.parse(latestByConversation.get(c.id)?.created_at || c.created_at);
+    visible.sort((x, y) => lastTime(y) - lastTime(x));
     visible.forEach(conversation => {
       const student = studentMap.get(getOtherUser(conversation));
       const button = document.createElement("button");
@@ -3349,10 +3357,27 @@ function gxOpenSettingDetail(key) {
         badge.textContent = unread > 99 ? "99+" : String(unread);
         meta.appendChild(badge);
       }
+      if (latest) {
+        const stamp = new Date(latest.created_at);
+        const days = Math.round((new Date().setHours(0,0,0,0) - new Date(stamp).setHours(0,0,0,0)) / 86400000);
+        meta.querySelector("small").textContent =
+          days === 0 ? stamp.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}) :
+          days === 1 ? "Yesterday" : stamp.toLocaleDateString("en-GB");
+        if (conversation.request_status === "accepted" && latest.sender_id === currentUser.id) {
+          const tick = document.createElement("span");
+          tick.className = "gx-tick" + (latest.read_at ? " is-read" : "");
+          tick.textContent = latest.read_at || latest.delivered_at ? "✓✓" : "✓";
+          sub.textContent = latest.content;
+          sub.prepend(tick);
+        }
+      }
+      button.classList.toggle("has-unread", unread > 0);
+      button.dataset.search = (studentName(student) + " " + studentHandle(student)).toLowerCase();
       button.append(makeAvatar(student), details, meta);
       button.addEventListener("click", () => openConversation(conversation.id));
       conversationList.appendChild(button);
     });
+    filterList();
   }
 
   async function openConversation(conversationId) {
@@ -3410,21 +3435,29 @@ function gxOpenSettingDetail(key) {
         });
         panel.appendChild(button);
       });
-      chatScreen.insertBefore(panel, messagesBox);
+      messagesBox.parentNode.insertBefore(panel, messagesBox);
     }
     await loadMessages(conversationId);
     await renderConversationList();
   }
 
-  async function loadMessages(conversationId) {
-    if (!currentUser || loadingMessages) return;
+  async function loadMessages(conversationId, silent = false) {
+    if (!currentUser) return;
+    if (loadingMessages) { reloadQueued = true; return; }
     loadingMessages = true;
-    messagesBox.replaceChildren();
-    showStatus(messagesBox, "Loading messages...");
+    const nearBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 120;
+    const oldTop = messagesBox.scrollTop;
+    if (!silent) showStatus(messagesBox, "Loading messages...");
     const { data, error } = await db.from("gx_direct_messages")
       .select("id,conversation_id,sender_id,content,created_at,delivered_at,read_at")
-      .eq("conversation_id", conversationId).order("created_at", { ascending: true }).limit(200);
+      .eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(200);
     loadingMessages = false;
+    if (reloadQueued || conversationId !== activeConversation) {
+      reloadQueued = false;
+      if (activeConversation) await loadMessages(activeConversation, conversationId === activeConversation && silent);
+      return;
+    }
+    if (data) data.reverse();
     if (error) {
       console.error("GX load messages:", error);
       showStatus(messagesBox, "Could not load messages.");
@@ -3446,21 +3479,24 @@ function gxOpenSettingDetail(key) {
       if (message.sender_id === currentUser.id) {
         const receipt = document.createElement("span");
         receipt.className = "gx-dm-receipt" + (message.read_at ? " is-read" : "");
-        receipt.textContent = message.read_at ? "✓✓" : (message.delivered_at ? "✓✓" : "✓");
+        receipt.textContent = message.read_at || message.delivered_at ? "✓✓" : "✓";
         receipt.title = message.read_at ? "Read" : (message.delivered_at ? "Delivered" : "Sent");
-        bubble.append(content, time, receipt);
+        time.append(" ", receipt);
+        bubble.append(content, time);
       } else {
         bubble.append(content, time);
       }
       messagesBox.appendChild(bubble);
     });
-    messagesBox.scrollTop = messagesBox.scrollHeight;
+    messagesBox.scrollTop = !silent || nearBottom ? messagesBox.scrollHeight : oldTop;
+    if (view.hidden || chatScreen.hidden || document.hidden) return;
     const incomingUnread = data.filter(message => message.sender_id !== currentUser.id && !message.read_at);
     const unreadIds = incomingUnread.map(message => message.id);
     if (unreadIds.length) {
       const now = new Date().toISOString();
       const { error: readError } = await db.from("gx_direct_messages")
-        .update({ delivered_at: now, read_at: now }).in("id", unreadIds);
+        .update({ read_at: now }).in("id", unreadIds);
+      await markDelivered();
       if (readError) console.warn("GX mark messages read:", readError);
     }
   }
@@ -3486,8 +3522,68 @@ function gxOpenSettingDetail(key) {
       return;
     }
     messageInput.value = "";
-    await loadMessages(activeConversation);
+    growInput();
+    await loadMessages(activeConversation, true);
+    messagesBox.scrollTop = messagesBox.scrollHeight;
   });
+
+  // Live updates: one channel per signed-in user; RLS limits which rows arrive.
+  let liveChannel = null, liveUser = null, liveTimer = null, reloadQueued = false;
+
+  async function markDelivered() {
+    if (!currentUser) return;
+    const me = currentUser.id;
+    const { data: mine } = await db.from("gx_conversations").select("id").or("user_a.eq." + me + ",user_b.eq." + me);
+    if (!mine?.length) return;
+    const { error } = await db.from("gx_direct_messages").update({ delivered_at: new Date().toISOString() })
+      .in("conversation_id", mine.map(c => c.id)).neq("sender_id", me).is("delivered_at", null);
+    if (error) console.warn("GX mark delivered:", error);
+  }
+
+  function refreshLive() {
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(async () => {
+      if (view.hidden || !currentUser) return;
+      await loadConversations(true);
+      if (activeConversation && !chatScreen.hidden) await loadMessages(activeConversation, true);
+    }, 250);
+  }
+
+  function ensureLive() {
+    if (!currentUser || liveUser === currentUser.id) return;
+    stopLive();
+    liveUser = currentUser.id;
+    liveChannel = db.channel("gx-dm-" + liveUser)
+      .on("postgres_changes", { event: "*", schema: "public", table: "gx_direct_messages" }, payload => {
+        if (payload.eventType === "INSERT" && payload.new.sender_id !== liveUser) markDelivered();
+        refreshLive();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "gx_conversations" }, refreshLive)
+      .subscribe(status => { if (status === "SUBSCRIBED") { markDelivered(); refreshLive(); } });
+  }
+
+  function stopLive() {
+    if (liveChannel) db.removeChannel(liveChannel);
+    liveChannel = liveUser = null;
+  }
+
+  function filterList() {
+    const q = search.value.trim().replace(/^@/, "").toLowerCase();
+    conversationList.querySelectorAll(".gx-dm-conversation").forEach(row => {
+      row.hidden = !row.dataset.search.includes(q) ||
+        (activeFilter === "unread" && !row.classList.contains("has-unread"));
+    });
+  }
+
+  function growInput() {
+    messageInput.style.height = "auto";
+    messageInput.style.height = Math.min(messageInput.scrollHeight, 120) + "px";
+  }
+
+  messageInput.addEventListener("input", growInput);
+  search.addEventListener("input", filterList);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshLive(); });
+  setTimeout(ensureLive, 1500);
 
   el("gxDMCompose")?.addEventListener("click", () => { search.focus(); });
   el("gxDMSearchToggle")?.addEventListener("click", () => { search.focus(); });
@@ -3523,11 +3619,13 @@ function gxOpenSettingDetail(key) {
   }
   if (db.auth && typeof db.auth.onAuthStateChange === "function") {
     db.auth.onAuthStateChange((_event, session) => {
-      if (session && session.user && !view.hidden) {
+      if (session && session.user) setTimeout(ensureLive, 500);
+      if (session && session.user && !view.hidden && !activeConversation) {
         showInbox();
         loadConversations();
         wasVisible = true;
       } else if (!session || !session.user) {
+        stopLive();
         conversations = [];
         conversationList.replaceChildren();
         showInbox();
