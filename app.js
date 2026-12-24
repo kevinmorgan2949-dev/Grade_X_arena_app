@@ -1770,12 +1770,13 @@ if (saveProfileBtn) {
         }
 
         // AUTO-GENERATE USERNAME IF BLANK
+        // Keep the saved username; never build one from the email address
         if (!usernameInput) {
-            const emailPrefix = currentUser.email 
-                ? currentUser.email.split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '') 
-                : 'student';
-            const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-            usernameInput = `${emailPrefix}_${randomSuffix}`.slice(0, 20);
+            const { data: current, error: currentError } = await db.from("student_public_profiles")
+                .select("username").eq("id", currentUser.id).maybeSingle();
+            usernameInput = !currentError && current?.username
+                ? current.username
+                : "student_" + Math.random().toString(36).slice(2, 10);
         }
 
 
