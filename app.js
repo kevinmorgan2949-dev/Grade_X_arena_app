@@ -2327,7 +2327,7 @@ if (menuBtn) {
 
         const deletePost = event.target.closest("[data-delete-post]");
         if (deletePost) {
-            if (!currentUser || !confirm("Delete this post? This cannot be undone.")) return;
+            if (!currentUser || !(await gxConfirm("Delete this post? This cannot be undone."))) return;
             const id = deletePost.dataset.deletePost;
             deletePost.disabled = true;
             try {
@@ -2996,7 +2996,7 @@ function gxCloseProfilePostViewer() {
             return;
         }
         if (target.closest("[data-viewer-delete]")) {
-            if (!currentUser || post.user_id !== currentUser.id || !confirm("Delete this post? This cannot be undone.")) return;
+            if (!currentUser || post.user_id !== currentUser.id || !(await gxConfirm("Delete this post? This cannot be undone."))) return;
             const button = target.closest("[data-viewer-delete]"); button.disabled = true;
             try {
                 const { error } = await db.from("social_posts").delete().eq("id", post.id).eq("user_id", currentUser.id);
@@ -3056,7 +3056,7 @@ function gxCloseProfilePostViewer() {
     document.querySelectorAll("[data-setting-page]").forEach(button => button.addEventListener("click", () => gxOpenSettingDetail(button.dataset.settingPage)));
     document.getElementById("gxSettingBackBtn")?.addEventListener("click", () => switchTab("accountOptions"));
     document.getElementById("gxProfileLogoutBtn")?.addEventListener("click", async () => {
-        if (!confirm("Log out of GRADE X?")) return;
+        if (!(await gxConfirm("Log out of GRADE X?"))) return;
         const { error } = await db.auth.signOut();
         if (error) alert("Could not log out: " + error.message);
     });
@@ -3540,9 +3540,29 @@ function gxOpenSettingDetail(key) {
     if (error) console.warn("GX mark delivered:", error);
   }
 
+  async function updateBadge() {
+    const button = document.getElementById("gxDMButton");
+    if (!button || !currentUser) return;
+    const me = currentUser.id;
+    const mine = await db.from("gx_conversations").select("id").or("user_a.eq." + me + ",user_b.eq." + me);
+    let total = 0;
+    if (mine.data?.length) {
+      const { count, error } = await db.from("gx_direct_messages").select("id", { count: "exact", head: true })
+        .in("conversation_id", mine.data.map(c => c.id)).neq("sender_id", me).is("read_at", null);
+      if (error) return console.warn("GX unread badge:", error);
+      total = count || 0;
+    }
+    let badge = button.querySelector(".gx-badge");
+    if (!badge) { badge = document.createElement("b"); badge.className = "gx-badge"; button.append(badge); }
+    badge.hidden = !total;
+    badge.textContent = total > 99 ? "99+" : String(total);
+    button.setAttribute("aria-label", total ? "Messages, " + total + " unread" : "Messages");
+  }
+
   function refreshLive() {
     clearTimeout(liveTimer);
     liveTimer = setTimeout(async () => {
+      updateBadge();
       if (view.hidden || !currentUser) return;
       await loadConversations(true);
       if (activeConversation && !chatScreen.hidden) await loadMessages(activeConversation, true);
@@ -3908,6 +3928,7 @@ window.addEventListener("load", function () {
 let gxLibraryActiveTab = "books";
 let gxPublishKind = "book";
 let gxLibraryCache = { past_questions: [], novels: [], fiction: [], drafts: [] };
+const gxLibraryShown = {}; // last rendered list per tab, kept in memory only
 let gxEditingDraftId = null;
 
 function gxSetStatus(id, message, isError = false) {
@@ -3960,12 +3981,16 @@ async function gxLoadContinueReading() {
 async function gxLoadLibraryCategory() {
     const target = document.getElementById("gxLibraryItems");
     if (!target || !currentUser) return;
-    target.innerHTML = '<div class="empty-state">Loading…</div>';
+    const tab = gxLibraryActiveTab;
+    const searching = !!document.getElementById("gxLibrarySearch")?.value;
+    target.innerHTML = (!searching && gxLibraryShown[tab]) || '<div class="empty-state">Loading…</div>';
+    gxLoadContinueReading();
     try {
         if (gxLibraryActiveTab === "books") {
+            const covers = db.from("pdf_documents").select("id,cover_path").eq("is_published", true).then(result => result);
             await loadDocuments();
             try {
-                const coverResult = await db.from("pdf_documents").select("id,cover_path").in("id", (documents || []).map(book => book.id));
+                const coverResult = await covers;
                 if (!coverResult.error) {
                     const coverMap = Object.fromEntries((coverResult.data || []).map(row => [String(row.id), row.cover_path]));
                     documents = documents.map(book => ({ ...book, cover_path: coverMap[String(book.id)] || null }));
@@ -4001,15 +4026,15 @@ async function gxLoadLibraryCategory() {
             let authorProfiles = [];
             if (authorIds.length) { const profileResult = await db.from("profiles").select("id,display_name,full_name").in("id", authorIds); authorProfiles = profileResult.data || []; }
             const authorMap = Object.fromEntries(authorProfiles.map(profile => [profile.id, profile.display_name || profile.full_name || "GRADE X Student"]));
-            gxLibraryCache.fiction = await Promise.all((data || []).map(async row => {
-                const countResult = await db.from("gx_fiction_chapters").select("id", { count: "exact", head: true }).eq("story_id", row.id).eq("is_published", true);
-                return { ...row, author_name: authorMap[row.author_id] || "GRADE X Student", chapter_count: countResult.count || 1 };
-            }));
+            const chapters = await db.from("gx_fiction_chapters").select("story_id").in("story_id", (data || []).map(row => row.id)).eq("is_published", true);
+            const counts = {};
+            (chapters.data || []).forEach(c => { counts[c.story_id] = (counts[c.story_id] || 0) + 1; });
+            gxLibraryCache.fiction = (data || []).map(row => ({ ...row, author_name: authorMap[row.author_id] || "GRADE X Student", chapter_count: counts[row.id] || 1 }));
             const term = (document.getElementById("gxLibrarySearch")?.value || "").toLowerCase();
             const rows = gxLibraryCache.fiction.filter(x => [x.title,x.genre,x.description].some(v => String(v || "").toLowerCase().includes(term)));
             target.innerHTML = `<button type="button" class="gx-saved-fiction-toggle" data-gx-toggle-saved-fiction>▱ Saved stories</button><div id="gxSavedFictionList" class="gx-saved-fiction-list" hidden></div>` + (rows.length ? rows.map(gxFictionCard).join("") : '<div class="empty-state">No stories published yet. Write the first one.</div>');
         }
-        await gxLoadContinueReading();
+        if (!searching) gxLibraryShown[tab] = target.innerHTML;
     } catch (error) {
         console.error("Expanded Library load error:", error);
         target.innerHTML = `<div class="empty-state"><h3>Library section unavailable</h3><p>${escapeHTML(error.message)}. Make sure the GRADE X Library SQL migration has been run.</p></div>`;
@@ -4374,3 +4399,9 @@ window.addEventListener("scroll", () => {
         try { localStorage.setItem("gx_last_view_" + currentUser.id, JSON.stringify(state)); } catch (_) {}
     }, 450);
 }, { passive: true });
+// Load the Library as soon as its page is opened
+(() => {
+    const view = document.getElementById("viewLibrary");
+    if (view) new MutationObserver(() => { if (!view.hidden) gxLoadLibraryCategory(); })
+        .observe(view, { attributes: true, attributeFilter: ["hidden"] });
+})();

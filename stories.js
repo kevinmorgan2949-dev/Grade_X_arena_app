@@ -17,6 +17,22 @@
 
   function choose(title) { highlightTitle = title; picker.value = ""; picker.click(); }
 
+  function newHighlight() {
+    const box = document.createElement("div");
+    box.className = "gx-sheet";
+    box.innerHTML = '<div><h3>New highlight</h3><input maxlength="20" placeholder="Highlight name"><button data-a="pick">Choose photo or video</button><button data-a="close">Cancel</button></div>';
+    box.onclick = e => {
+      const action = e.target.dataset.a;
+      if (action === "pick") {
+        const title = box.querySelector("input").value.trim();
+        if (!title) return box.querySelector("input").focus();
+        choose(title);
+      }
+      if (action) box.remove();
+    };
+    document.body.append(box);
+  }
+
   async function highlightId(uid, title) {
     const found = await db.from("gx_highlights").select("id").eq("user_id", uid).eq("title", title).maybeSingle();
     if (found.error) throw found.error;
@@ -29,10 +45,6 @@
   picker.onchange = async () => {
     const file = picker.files[0];
     if (!file) return;
-    if (highlightTitle === true) {
-      highlightTitle = prompt("Highlight name")?.trim().slice(0, 20);
-      if (!highlightTitle) return;
-    }
     const uid = await me();
     if (!uid) return alert("Sign in first.");
     const video = file.type.startsWith("video/");
@@ -54,8 +66,38 @@
     let i = 0, timer;
     const box = document.createElement("div");
     box.className = "gx-story-viewer";
-    box.innerHTML = '<img alt="Story"><video playsinline></video><div><button data-a="close">Close</button><button data-a="keep">Add to highlight</button><button data-a="del">Delete</button></div>';
+    box.innerHTML = '<img alt="Story"><video playsinline></video><div><button data-a="close">Close</button><button data-a="like" hidden></button><button data-a="seen" hidden></button><button data-a="keep">Add to highlight</button><button data-a="del">Delete</button></div>';
     const close = () => { clearTimeout(timer); box.remove(); load(); };
+    let liked = false;
+    const like = box.querySelector('[data-a="like"]'), seen = box.querySelector('[data-a="seen"]');
+    const heart = () => { like.textContent = liked ? "♥ Liked" : "♡ Like"; like.classList.toggle("is-liked", liked); };
+
+    async function engagement(story, own) {
+      like.hidden = seen.hidden = true;
+      if (inHighlight || !uid) return;
+      if (own) {
+        const [v, l] = await Promise.all([
+          db.from("gx_story_views").select("viewer_id").eq("story_id", story.id),
+          db.from("gx_story_likes").select("user_id").eq("story_id", story.id)
+        ]);
+        if (v.error || l.error) return console.error("GX story stats:", v.error || l.error);
+        if (items[i] !== story) return;
+        seen.textContent = "👁 " + v.data.length + "  ♥ " + l.data.length;
+        seen.viewers = v.data.map(x => x.viewer_id);
+        seen.likers = new Set(l.data.map(x => x.user_id));
+        seen.hidden = false;
+      } else {
+        const saved = await db.from("gx_story_views").upsert({ story_id: story.id, viewer_id: uid }, { onConflict: "story_id,viewer_id", ignoreDuplicates: true });
+        if (saved.error) console.error("GX story view:", saved.error);
+        const mineLike = await db.from("gx_story_likes").select("user_id").eq("story_id", story.id).eq("user_id", uid).maybeSingle();
+        if (mineLike.error) return console.error("GX story like:", mineLike.error);
+        if (items[i] !== story) return;
+        liked = !!mineLike.data;
+        heart();
+        like.hidden = false;
+      }
+    }
+
     const show = () => {
       clearTimeout(timer);
       if (i >= items.length) return close();
@@ -73,20 +115,37 @@
       box.querySelector('[data-a="del"]').hidden = !own;
       box.querySelector('[data-a="del"]').textContent = inHighlight ? "Remove from highlight" : "Delete story";
       if (!moving) timer = setTimeout(() => { i++; show(); }, 5000);
+      engagement(items[i], own);
     };
     box.onclick = async e => {
       const action = e.target.dataset.a;
       if (!action) { i++; return show(); }
       if (action === "close") return close();
+      if (action === "like") {
+        const story = items[i];
+        like.disabled = true;
+        const { error } = liked
+          ? await db.from("gx_story_likes").delete().eq("story_id", story.id).eq("user_id", uid)
+          : await db.from("gx_story_likes").insert({ story_id: story.id, user_id: uid });
+        like.disabled = false;
+        if (error) return fail(error);
+        if (items[i] === story) { liked = !liked; heart(); }
+        return;
+      }
       clearTimeout(timer);
       box.querySelector("video").pause();
+      if (action === "seen") {
+        const people = await db.from("student_public_profiles").select("id,display_name,full_name,username").in("id", seen.viewers);
+        alert((people.data || []).map(p => (p.display_name || p.full_name || p.username || "Student") + (seen.likers.has(p.id) ? " ♥" : "")).join("\n") || "No views yet.");
+        return show();
+      }
       try {
         let result;
         if (action === "del") {
-          if (!confirm(inHighlight ? "Remove from this highlight?" : "Delete this story?")) return show();
+          if (!(await gxConfirm(inHighlight ? "Remove from this highlight?" : "Delete this story?"))) return show();
           result = await db.from(inHighlight ? "gx_highlight_items" : "gx_stories").delete().eq("id", items[i].id);
         } else {
-          const title = prompt("Highlight name")?.trim();
+          const title = (await gxPrompt("Highlight name"))?.trim();
           if (!title) return show();
           result = await db.from("gx_highlight_items").insert({
             user_id: uid, media_path: items[i].media_path, highlight_id: await highlightId(uid, title.slice(0, 20)) });
@@ -161,7 +220,7 @@
         () => view(active.data.filter(s => s.user_id === p.id), uid)));
     });
 
-    rail.replaceChildren(circle("gx-profile-highlight", picture(null, "＋"), "New", () => choose(true)));
+    rail.replaceChildren(circle("gx-profile-highlight", picture(null, "＋"), "New", newHighlight));
     highlights.data.forEach(h => {
       const items = kept.data.filter(s => s.highlight_id === h.id);
       if (items.length) rail.append(circle("gx-profile-highlight",
@@ -169,10 +228,14 @@
     });
   }
 
+  window.gxStories = { view, url, picture, isVideo };
   rail.replaceChildren(); // drop the placeholders
   row.replaceChildren(mine);
   mine.onclick = () => choose(null);
   [home, profile].forEach(el => new MutationObserver(() => { if (!el.hidden) load(); })
     .observe(el, { attributes: true, attributeFilter: ["hidden"] }));
   db.auth.onAuthStateChange(() => setTimeout(load, 500));
+  // Drop stories from the row once they pass 24 hours, even if the app stays open
+  setInterval(() => { if (!home.hidden && !document.hidden) load(); }, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !home.hidden) load(); });
 })();

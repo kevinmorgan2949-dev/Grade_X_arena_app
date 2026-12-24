@@ -1520,3 +1520,42 @@ body:has(#viewMessages:not([hidden])) .ig-bottom-nav{display:none!important}
 .gx-profile-highlight{flex:0 0 auto}
 .ig-story-ring{position:relative}
 .ig-story-avatar .gx-circle{display:block;width:100%;height:100%;border-radius:50%}
+
+.gx-circle video{width:100%;height:100%;object-fit:cover;border-radius:50%;pointer-events:none}
+.gx-story-viewer video{flex:1;min-height:0;width:100%;object-fit:contain}
+.gx-story-viewer [hidden]{display:none!important}
+
+/* New highlight sheet */
+.gx-sheet{position:fixed;inset:0;z-index:4000;display:flex;align-items:flex-end;background:rgba(0,0,0,.6)}
+.gx-sheet>div{width:100%;display:flex;flex-direction:column;gap:10px;padding:20px 16px calc(20px + env(safe-area-inset-bottom));background:var(--surface);border-radius:22px 22px 0 0;color:var(--text)}
+.gx-sheet input,.gx-sheet button{min-height:44px;border:0;border-radius:12px;padding:0 14px;font:inherit;background:var(--surface-light);color:var(--text)}
+
+.gx-story-viewer button.is-liked{color:#ff5c7a}
+
+
+
+
+/* GRADE X dialogs */
+.gx-dialog{position:fixed;inset:0;z-index:200000;display:grid;place-items:center;padding:24px;background:rgba(5,3,12,.72)}
+.gx-dialog>div{width:100%;max-width:340px;padding:20px;border:1px solid var(--border);border-radius:22px;background:var(--surface);color:var(--text);box-shadow:var(--shadow-purple)}
+.gx-dialog h3{margin:0 0 8px;font-size:17px}
+.gx-dialog h3 b{color:var(--purple-light)}
+.gx-dialog p{margin:0 0 16px;line-height:1.5;color:var(--muted);white-space:pre-wrap;max-height:40vh;overflow-y:auto}
+.gx-dialog input{width:100%;margin-bottom:16px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--bg);color:var(--text);font:inherit}
+.gx-dialog [hidden]{display:none}
+.gx-dialog footer{display:flex;gap:10px}
+.gx-dialog button{flex:1;min-height:44px;border:0;border-radius:14px;font:inherit;font-weight:700;background:var(--surface-light);color:var(--text)}
+.gx-dialog button[data-a="yes"]{background:linear-gradient(110deg,#652cff,#8b36f5);color:#fff}
+
+/* Arena quiz card */
+.gx-quiz-hub{display:none;width:100%;flex-direction:column;align-items:flex-start;gap:10px;padding:26px 22px;border:1px solid rgba(164,137,255,.35);border-radius:24px;background:linear-gradient(145deg,#2a1560,#171129);color:var(--text);text-align:left;font:inherit;box-shadow:var(--shadow-purple)}
+.gx-quiz-hub strong{font-size:24px}
+.gx-quiz-hub span{color:var(--muted);line-height:1.5}
+.gx-quiz-hub b{margin-top:6px;padding:10px 20px;border-radius:14px;background:linear-gradient(110deg,#652cff,#8b36f5)}
+.gxm-shell.is-hub>.gx-quiz-hub{display:flex}
+.gxm-shell.is-hub>:not(.gx-quiz-hub){display:none!important}
+
+/* Unread badge on the message icon */
+#gxDMButton{position:relative;overflow:visible}
+.gx-badge{position:absolute;top:-4px;right:-4px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:#ff3b5c;color:#fff;font-size:11px;line-height:19px;text-align:center}
+.gx-badge[hidden]{display:none}
