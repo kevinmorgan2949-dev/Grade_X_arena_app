@@ -63,6 +63,35 @@ let isSigningUp = true;
 let documents = [];
 let currentPdfUrl = null;
 
+// Keep the browser's OneSignal subscription associated with the signed-in
+// Supabase account. OneSignal callbacks are queued safely until its SDK is ready.
+function syncOneSignalIdentity(user) {
+    const externalId = user && user.id ? String(user.id) : null;
+
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    window.OneSignalDeferred.push(async function (OneSignal) {
+        try {
+            const currentExternalId = OneSignal.User.externalId || null;
+
+            if (externalId && currentExternalId !== externalId) {
+                await OneSignal.login(externalId);
+            } else if (!externalId && currentExternalId) {
+                await OneSignal.logout();
+            }
+
+            const pushSubscription = OneSignal.User.PushSubscription;
+            console.info("[OneSignal] GRADE X account sync", {
+                externalId: externalId || null,
+                subscriptionId: pushSubscription.id || null,
+                optedIn: !!pushSubscription.optedIn,
+                permission: OneSignal.Notifications.permission
+            });
+        } catch (error) {
+            console.warn("[OneSignal] Could not sync GRADE X account:", error);
+        }
+    });
+}
+
 
 // ============================================
 // 4. HELPERS
@@ -203,6 +232,7 @@ if (authForm) {
 
 async function updateAppSession(session) {
     currentUser = session?.user || null;
+    syncOneSignalIdentity(currentUser);
 
     if (!currentUser) {
         authSection.hidden = false;

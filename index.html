@@ -8,15 +8,28 @@
 <link rel="stylesheet" href="style.css">
 <title>GRADE X Arena</title>
 
-<!-- OneSignal Web Push SDK (v16). Uses a separate worker so the GRADE X PWA worker remains intact. -->
+<!-- OneSignal Web Push SDK (v16). Typical Site worker paths are configured in the OneSignal dashboard. -->
 <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
 <script>
   window.OneSignalDeferred = window.OneSignalDeferred || [];
   OneSignalDeferred.push(async function(OneSignal) {
     await OneSignal.init({
-      appId: "3384c199-71fd-4e5c-82b0-01b6e493d2df",
-      serviceWorkerPath: "/Grade_X_arena_app/onesignal/OneSignalSDKWorker.js",
-      serviceWorkerParam: { scope: "/Grade_X_arena_app/onesignal/" }
+      appId: "3384c199-71fd-4e5c-82b0-01b6e493d2df"
+    });
+
+    // Diagnostic only: confirms whether this browser has an active push subscription.
+    const pushSubscription = OneSignal.User.PushSubscription;
+    console.info("[OneSignal] Initialized", {
+      subscriptionId: pushSubscription.id || null,
+      optedIn: !!pushSubscription.optedIn,
+      permission: OneSignal.Notifications.permission
+    });
+
+    pushSubscription.addEventListener("change", function(event) {
+      console.info("[OneSignal] Subscription changed", {
+        subscriptionId: event.current.id || null,
+        optedIn: !!event.current.optedIn
+      });
     });
   });
 </script>
