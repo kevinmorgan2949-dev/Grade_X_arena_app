@@ -157,7 +157,7 @@ if (authForm) {
                     password: password,
                     options: {
                         emailRedirectTo:
-                            "https://kevinmorgan2949-dev.github.io/Grade-x-app/"
+                            "https://kevinmorgan2949-dev.github.io/Grade_X_arena_app/"
                     }
                 });
 

@@ -8,6 +8,19 @@
 <link rel="stylesheet" href="style.css">
 <title>GRADE X Arena</title>
 
+<!-- OneSignal Web Push SDK (v16). Uses a separate worker so the GRADE X PWA worker remains intact. -->
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
+<script>
+  window.OneSignalDeferred = window.OneSignalDeferred || [];
+  OneSignalDeferred.push(async function(OneSignal) {
+    await OneSignal.init({
+      appId: "3384c199-71fd-4e5c-82b0-01b6e493d2df",
+      serviceWorkerPath: "/Grade_X_arena_app/onesignal/OneSignalSDKWorker.js",
+      serviceWorkerParam: { scope: "/Grade_X_arena_app/onesignal/" }
+    });
+  });
+</script>
+
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 
@@ -1032,5 +1045,18 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
 </script>
 
 <script src="app.js"></script>
+
+<script>
+  // GRADE X application service worker. OneSignal uses its own worker under /onesignal/.
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function() {
+      navigator.serviceWorker.register("/Grade_X_arena_app/sw.js", {
+        scope: "/Grade_X_arena_app/"
+      }).catch(function(error) {
+        console.warn("GRADE X service worker registration failed:", error);
+      });
+    });
+  }
+</script>
 </body>
 </html>
