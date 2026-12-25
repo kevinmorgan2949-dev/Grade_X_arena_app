@@ -61,6 +61,7 @@
         row.className = "request";
         make("strong", (u.display_name || "Student") + (u.username ? " @" + u.username : ""), row);
         make("small", !u.suspended ? "Active" : u.review === "pending" ? "Suspended · review requested" : "Suspended", row);
+        if (u.strikes) make("p", "Strikes: " + u.strikes + (u.strikes >= 3 ? " · suspension recommended" : ""), row);
         if (u.suspended) make("p", "Reason: " + (u.reason || "none recorded"), row);
         if (u.review === "pending") {
           make("p", "Their appeal: " + u.message, row);

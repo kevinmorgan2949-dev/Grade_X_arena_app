@@ -27,7 +27,7 @@
       const row = make("div", "", page);
       row.className = "request";
       make("strong", "Post by " + (r.author || "Student"), row);
-      make("small", r.reason, row);
+      make("small", r.reason + " · " + r.reports + " report(s)" + (r.hidden ? " · hidden from others" : ""), row);
       make("p", r.caption || "(no caption)", row);
       if (r.media_url?.startsWith("https://")) {
         const link = make("a", "View media", row);
