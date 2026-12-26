@@ -1559,3 +1559,44 @@ body:has(#viewMessages:not([hidden])) .ig-bottom-nav{display:none!important}
 #gxDMButton{position:relative;overflow:visible}
 .gx-badge{position:absolute;top:-4px;right:-4px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:#ff3b5c;color:#fff;font-size:11px;line-height:19px;text-align:center}
 .gx-badge[hidden]{display:none}
+
+
+/* =========================================
+   GRADE X ARENA EMOTE SYSTEM
+========================================= */
+.gxm-emote-home-actions{display:flex;justify-content:center;margin:22px 0 8px}
+.gxm-emote-market-button,.gxm-live-emote-dock>button{border:1px solid rgba(185,135,255,.55);background:linear-gradient(135deg,rgba(107,44,190,.35),rgba(48,22,83,.75));color:#eadcff;border-radius:13px;padding:13px 18px;font-weight:900;letter-spacing:.08em}
+.gxm-live-emote-dock{position:relative;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0;padding:12px;border:1px solid rgba(165,111,255,.24);border-radius:16px;background:rgba(24,12,43,.78)}
+.gxm-live-emote-dock>button{padding:9px 14px}
+#gxmLiveEmoteCooldown{font-size:11px;color:#cbb2f6}
+#gxmLiveEmoteFeed{display:flex;gap:8px;flex-wrap:wrap;width:100%}
+.gxm-live-emote-toast{display:flex;align-items:center;gap:9px;padding:8px 12px;border-radius:12px;background:linear-gradient(110deg,rgba(105,38,181,.82),rgba(28,13,48,.92));border:1px solid rgba(195,151,255,.45);box-shadow:0 8px 24px #0006;animation:gxmEmotePop .25s ease-out}
+.gxm-live-emote-toast strong{font-size:11px;letter-spacing:.07em}.gxm-live-emote-toast small{font-size:10px;color:#d6c5f4}
+@keyframes gxmEmotePop{from{opacity:0;transform:translateY(9px) scale(.92)}to{opacity:1;transform:translateY(0) scale(1)}}
+.gxm-market-head{display:flex;gap:15px;align-items:flex-start;margin:10px 0 20px}.gxm-market-head h2,.gxm-results-head h2{margin:4px 0;font-size:clamp(25px,6vw,40px);letter-spacing:.08em}.gxm-market-head p,.gxm-results-head p{color:var(--text-muted);font-size:13px}
+.gxm-market-tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 0 12px;scrollbar-width:thin}
+.gxm-market-tabs button{white-space:nowrap;border:1px solid rgba(174,126,255,.25);border-radius:999px;padding:9px 13px;background:rgba(35,20,58,.75);color:#cbbbe3;font-size:11px;font-weight:800}
+.gxm-market-tabs button.active{background:linear-gradient(110deg,#7135c6,#3e1b76);color:white;border-color:#bd8cff}
+.gxm-emote-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:13px;margin:12px 0 30px}
+.gxm-emote-card{overflow:hidden;border:1px solid rgba(175,126,255,.25);border-radius:17px;background:linear-gradient(145deg,rgba(42,23,67,.96),rgba(15,9,27,.98));box-shadow:0 12px 28px #0003}
+.gxm-emote-preview{height:135px;display:grid;place-items:center;background:radial-gradient(circle at 50% 40%,rgba(132,68,222,.45),rgba(9,5,19,.96) 72%);color:#e6d4ff;font-size:42px;overflow:hidden}
+.gxm-emote-preview img,.gxm-emote-preview video{width:100%;height:100%;object-fit:cover}
+.gxm-emote-card-body{padding:13px}.gxm-emote-card h3{font-size:14px;margin:0 0 6px}.gxm-emote-card p{font-size:11px;color:#bcaed0;min-height:32px;margin:0 0 10px}
+.gxm-emote-meta{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:#c7b0ed;margin:8px 0}
+.gxm-emote-card button{width:100%;border:1px solid rgba(183,137,255,.4);border-radius:10px;padding:10px;background:#57299a;color:white;font-size:11px;font-weight:900}
+.gxm-emote-card button:disabled{opacity:.5;cursor:not-allowed}
+.gxm-results-head{text-align:center;padding:28px 10px 18px}.gxm-results-head .gxm-kicker{color:#c29aff;font-weight:900;letter-spacing:.18em;font-size:11px}
+.gxm-results-list{display:grid;gap:9px;margin:12px 0 22px}
+.gxm-result-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px;border:1px solid rgba(176,125,255,.22);border-radius:13px;background:rgba(36,20,58,.8)}
+.gxm-result-row.winner{border-color:#c79aff;background:linear-gradient(110deg,rgba(112,53,190,.55),rgba(35,18,57,.95));box-shadow:0 0 25px rgba(143,77,255,.2)}
+.gxm-result-row strong{font-size:13px}.gxm-result-row small{display:block;color:#bcaed0;font-size:10px;margin-top:4px}.gxm-result-rank{font-size:21px;font-weight:1000;color:#d6b9ff}
+.gxm-victory-overlay{position:fixed;inset:0;z-index:99999;background:#05020d;overflow:hidden}
+.gxm-victory-overlay[hidden]{display:none!important}
+#gxmVictoryStage{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
+#gxmVictoryStage canvas{display:block;width:100%;height:100%}
+@media(max-width:520px){.gxm-market-head{flex-wrap:wrap}.gxm-market-tabs button{font-size:10px;padding:8px 11px}.gxm-emote-preview{height:115px}}
+@media(prefers-reduced-motion:reduce){.gxm-live-emote-toast{animation:none!important}}
+
+.gxm-emote-mute{display:flex;align-items:center;gap:6px;font-size:10px;color:#bcaed0}
+.gxm-emote-mute input{accent-color:#a86bff}
+.gxm-live-emote-media{width:38px;height:38px;object-fit:cover;border-radius:8px;border:1px solid rgba(207,174,255,.5)}

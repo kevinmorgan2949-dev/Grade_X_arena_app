@@ -1281,7 +1281,7 @@ if (chatForm && chatInput && chatMessages) {
 // ============================================
 (function initGXArena() {
     const $ = getElement;
-    const ids = ["gxmHome", "gxmSoloSetup", "gxmMultiSetup", "gxmLobby", "gxmMultiGame", "quizArea"];
+    const ids = ["gxmHome", "gxmSoloSetup", "gxmMultiSetup", "gxmLobby", "gxmMultiGame", "quizArea", "gxmEmoteMarket", "gxmMatchResults"];
     const panels = Object.fromEntries(ids.map(id => [id, $(id)]));
     const subjectSelect = $("gxmSubjectSelect");
     const subjectStatus = $("gxmSubjectStatus");
@@ -1296,6 +1296,14 @@ if (chatForm && chatInput && chatMessages) {
     let solo = { number: 0, subjectId: null, question: null, selected: null, busy: false, finished: false };
     let room = null, roomPlayer = null, roomChannel = null, matchChannel = null, activeRoomQuestion = null, matchTimer = null, matchDeadline = null, hasAnswered = false;
     let multiSubjectsLoaded = false;
+    let matchEndHandled = false;
+    let emoteRows = [];
+    let ownedEmoteIds = new Set();
+    let equippedVictoryEmoteId = null;
+    let emoteTab = "featured";
+    let emoteEventChannel = null;
+    let lastEmoteSentAt = 0;
+    let liveEmoteCooldownTimer = null;
 
     function showPanel(id) { ids.forEach(key => { if (panels[key]) panels[key].hidden = key !== id; }); }
     function status(el, msg, error=false) { if (!el) return; el.textContent = msg || ""; el.style.color = error ? "#ff9aa5" : ""; }
@@ -1510,15 +1518,16 @@ if (chatForm && chatInput && chatMessages) {
         if(roomChannel){await db.removeChannel(roomChannel);roomChannel=null;}room={id:roomId,code,host_id:null};
         const {data:r,error}=await db.from("gx_arena_rooms").select("id,room_code,host_id,status,question_count,question_time_seconds,current_round").eq("id",roomId).single();if(error)throw error;room={...r};
         $("gxmLobbyCode").textContent=code;showPanel("gxmLobby");await refreshLobby();
-        roomChannel=db.channel("gx-arena-room-"+roomId).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_players",filter:"room_id=eq."+roomId},refreshLobby).on("postgres_changes",{event:"UPDATE",schema:"public",table:"gx_arena_rooms",filter:"id=eq."+roomId},payload=>{room={...room,...payload.new};if(room.status==="in_progress")startMultiplayerGame();}).subscribe();
-        if(room.status==="in_progress")startMultiplayerGame();
+        roomChannel=db.channel("gx-arena-room-"+roomId).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_players",filter:"room_id=eq."+roomId},refreshLobby).on("postgres_changes",{event:"UPDATE",schema:"public",table:"gx_arena_rooms",filter:"id=eq."+roomId},payload=>{room={...room,...payload.new};if(room.status==="in_progress")startMultiplayerGame();else if(room.status==="finished")handleMatchFinished("lobby-room-realtime");}).subscribe();
+        if(room.status==="in_progress")startMultiplayerGame();else if(room.status==="finished")handleMatchFinished("rejoin-finished-room");
     }
     async function toggleReady(){try{const {data:mine,error:findErr}=await db.from("gx_arena_room_players").select("is_ready").eq("room_id",room.id).eq("user_id",currentUser.id).single();if(findErr)throw findErr;const {data,error}=await db.rpc("gx_arena_set_ready",{p_room_id:room.id,p_is_ready:!mine.is_ready});if(error)throw error;if(!data?.success)throw new Error(data?.message||"Could not update ready status.");await refreshLobby();}catch(e){status($("gxmLobbyStatus"),callError(e),true);}}
     async function startMatch(){try{const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"start_match",room_id:room.id}});if(error)throw error;if(!data?.success)throw new Error(data?.error||"Could not start match.");room.status="in_progress";await startMultiplayerGame();}catch(e){status($("gxmLobbyStatus"),callError(e),true);}}
 
     async function startMultiplayerGame(){if(!room || $("gxmMultiGame").hidden===false)return;showPanel("gxmMultiGame");if(roomChannel){await db.removeChannel(roomChannel);roomChannel=null;}
-        matchChannel=db.channel("gx-arena-live-"+room.id).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_questions",filter:"room_id=eq."+room.id},loadCurrentRound).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_answers",filter:"room_id=eq."+room.id},refreshMatchState).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_players",filter:"room_id=eq."+room.id},refreshScoreboard).subscribe();
-        await loadCurrentRound();await refreshScoreboard();
+        matchChannel=db.channel("gx-arena-live-"+room.id).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_questions",filter:"room_id=eq."+room.id},loadCurrentRound).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_answers",filter:"room_id=eq."+room.id},refreshMatchState).on("postgres_changes",{event:"*",schema:"public",table:"gx_arena_room_players",filter:"room_id=eq."+room.id},refreshScoreboard).on("postgres_changes",{event:"UPDATE",schema:"public",table:"gx_arena_rooms",filter:"id=eq."+room.id},payload=>{room={...room,...payload.new};if(payload.new.status==="finished")handleMatchFinished("room-realtime");}).subscribe();
+        emoteEventChannel=db.channel("gx-arena-emotes-"+room.id).on("postgres_changes",{event:"INSERT",schema:"public",table:"gx_arena_emote_events",filter:"room_id=eq."+room.id},payload=>renderLiveEmoteEvent(payload.new)).subscribe();
+        await loadCurrentRound();await refreshScoreboard();await checkRoomFinished();
     }
     async function loadCurrentRound(){if(!room)return;const {data,error}=await db.from("gx_arena_room_questions").select("id,room_id,question_id,round_number,status,opened_at,closes_at").eq("room_id",room.id).order("round_number",{ascending:false}).limit(1).maybeSingle();if(error||!data)return;activeRoomQuestion=data;hasAnswered=false;
         const {data:q,error:qe}=await db.from("gx_arena_questions").select("id,question_text,options").eq("id",data.question_id).single();if(qe||!q)return;
@@ -1527,10 +1536,177 @@ if (chatForm && chatInput && chatMessages) {
         matchDeadline=data.closes_at?new Date(data.closes_at).getTime():Date.now()+Number(room.question_time_seconds||30)*1000;runTimer();await refreshMatchState();
     }
     function runTimer(){if(matchTimer)clearInterval(matchTimer);const tick=()=>{const left=Math.max(0,Math.ceil((matchDeadline-Date.now())/1000));$("gxmTimer").textContent=left+"s";if(left<=0){clearInterval(matchTimer);if(!hasAnswered)status($("gxmMultiFeedback"),"Time is up. Waiting for the round to close.");}};tick();matchTimer=setInterval(tick,500);}
-    async function submitMultiplayerAnswer(letter,button){if(hasAnswered||!activeRoomQuestion)return;hasAnswered=true;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);button.classList.add("selected");status($("gxmMultiFeedback"),"Answer locked. Waiting for the other players...");try{const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"submit_answer",room_id:room.id,room_question_id:activeRoomQuestion.id,selected_option:letter}});if(error)throw error;if(data?.success===false)throw new Error(data.error||"Answer could not be submitted.");}catch(e){hasAnswered=false;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=false);status($("gxmMultiFeedback"),callError(e),true);}}
+    async function submitMultiplayerAnswer(letter,button){if(hasAnswered||!activeRoomQuestion)return;hasAnswered=true;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=true);button.classList.add("selected");status($("gxmMultiFeedback"),"Answer locked. Waiting for the other players...");try{const {data,error}=await db.functions.invoke("gx-arena",{body:{action:"submit_answer",room_id:room.id,room_question_id:activeRoomQuestion.id,selected_option:letter}});if(error)throw error;if(data?.success===false)throw new Error(data.error||"Answer could not be submitted.");if(data?.progression?.match_finished===true||data?.match_finished===true){await handleMatchFinished("submit-answer");}else{await checkRoomFinished();}}catch(e){hasAnswered=false;$("gxmMultiOptions").querySelectorAll("button").forEach(b=>b.disabled=false);status($("gxmMultiFeedback"),callError(e),true);}}
     async function refreshMatchState(){if(!activeRoomQuestion)return;const [{data:answers},{data:players}]=await Promise.all([db.from("gx_arena_answers").select("id,user_id").eq("room_question_id",activeRoomQuestion.id),db.from("gx_arena_room_players").select("id,user_id,status,score,correct_answers").eq("room_id",room.id).eq("participant_type","human")]);const count=(answers||[]).length;const active=(players||[]).filter(p=>p.status==="active").length;$("gxmAnswerCount").textContent=count+" / "+active+" ANSWERED";await refreshScoreboard();if(active>0&&count>=active)status($("gxmMultiFeedback"),"Everyone has answered. Waiting for the host to advance the round.");}
     async function refreshScoreboard(){if(!room)return;const {data,error}=await db.from("gx_arena_room_players").select("user_id,status,score,correct_answers").eq("room_id",room.id).eq("participant_type","human").order("score",{ascending:false});if(error)return;$("gxmScoreboard").innerHTML=(data||[]).map((p,i)=>'<div class="gxm-player-row"><span>#'+(i+1)+' '+escape(p.user_id===currentUser?.id?'You':'Player')+'</span><small>'+Number(p.score||0)+' pts · '+Number(p.correct_answers||0)+' correct</small></div>').join("");}
-    async function leaveRoom(){if(roomChannel)await db.removeChannel(roomChannel);if(matchChannel)await db.removeChannel(matchChannel);roomChannel=matchChannel=null;if(matchTimer)clearInterval(matchTimer);room=null;activeRoomQuestion=null;showPanel("gxmHome");}
+
+    function emoteAssetUrl(value) {
+        if (!value) return "";
+        if (/^https?:\/\//i.test(value)) return value;
+        return new URL(String(value).replace(/^\/+/, ""), location.href).href;
+    }
+    function emoteStatus(message, error=false) {
+        const el=$("gxmEmoteStatus"); if(el){el.textContent=message||"";el.style.color=error?"#ff9aa5":"";}
+    }
+    async function loadEmoteMarket() {
+        if(!currentUser) { emoteStatus("Sign in to use the emote market.",true); return; }
+        emoteStatus("Loading emotes...");
+        const [{data:catalog,error:catalogError},{data:inventory,error:inventoryError},{data:equipment}] = await Promise.all([
+            db.from("gx_emotes").select("id,slug,name,description,category,rarity,asset_url,preview_url,preview_type,price_gc,is_limited,available_from,available_until,required_wins,required_xp").eq("is_published",true).order("created_at",{ascending:false}),
+            db.from("gx_emote_inventory").select("emote_id,ownership_type,expires_at").eq("user_id",currentUser.id),
+            db.from("gx_emote_equipment").select("victory_emote_id").eq("user_id",currentUser.id).maybeSingle()
+        ]);
+        if(catalogError||inventoryError){emoteStatus(callError(catalogError||inventoryError),true);return;}
+        emoteRows=Array.isArray(catalog)?catalog:[];
+        ownedEmoteIds=new Set((inventory||[]).filter(x=>x.ownership_type==="permanent"||!x.expires_at||new Date(x.expires_at)>new Date()).map(x=>x.emote_id));
+        equippedVictoryEmoteId=equipment?.victory_emote_id||null;
+        renderEmoteMarket();
+        emoteStatus(emoteRows.length ? emoteRows.length+" emote(s) available." : "No emotes have been published yet.");
+    }
+    function renderEmoteMarket() {
+        const grid=$("gxmEmoteGrid"); if(!grid)return;
+        let rows=emoteRows.slice();
+        if(emoteTab==="featured") rows=rows.filter(x=>x.category==="featured"||x.slug==="losers-impact").slice(0,8);
+        else if(emoteTab==="free") rows=rows.filter(x=>x.category==="free");
+        else if(emoteTab==="premium") rows=rows.filter(x=>x.category==="premium");
+        else if(emoteTab==="limited") rows=rows.filter(x=>x.is_limited||x.category==="limited");
+        else if(emoteTab==="owned") rows=rows.filter(x=>ownedEmoteIds.has(x.id));
+        grid.innerHTML="";
+        if(!rows.length){grid.innerHTML='<div class="gxm-panel"><p class="gxm-note">Nothing here yet. Check back when new emotes are released.</p></div>';return;}
+        rows.forEach(emote=>{
+            const owned=ownedEmoteIds.has(emote.id), equipped=equippedVictoryEmoteId===emote.id;
+            const card=document.createElement("article");card.className="gxm-emote-card";
+            const preview=document.createElement("div");preview.className="gxm-emote-preview";
+            const url=emote.preview_url||((emote.preview_type==="video")?emote.asset_url:"");
+            if(url && /\.(mp4|webm|mov)(\?|$)/i.test(url)){
+                const video=document.createElement("video");video.src=emoteAssetUrl(url);video.muted=true;video.loop=true;video.controls=true;video.preload="metadata";video.playsInline=true;preview.append(video);
+            } else if(url) { const img=document.createElement("img");img.src=emoteAssetUrl(url);img.alt=emote.name;img.loading="lazy";img.onerror=()=>{preview.textContent="✦";};preview.append(img); }
+            else preview.textContent="✦";
+            const body=document.createElement("div");body.className="gxm-emote-card-body";
+            const title=document.createElement("h3");title.textContent=emote.name;
+            const desc=document.createElement("p");desc.textContent=emote.description||"A GRADE X Arena emote.";
+            const meta=document.createElement("div");meta.className="gxm-emote-meta";
+            const rarity=document.createElement("span");rarity.textContent=String(emote.rarity||"STANDARD").toUpperCase();
+            const price=document.createElement("span");price.textContent=emote.category==="premium"?(Number(emote.price_gc||0)+" GC"):(emote.category==="free"?"FREE":(emote.is_limited?"LIMITED":"UNLOCK"));
+            meta.append(rarity,price);
+            const action=document.createElement("button");action.type="button";
+            if(owned){action.textContent=equipped?"EQUIPPED ✓":"EQUIP VICTORY";action.disabled=equipped;action.addEventListener("click",()=>equipVictoryEmote(emote.id));}
+            else if(emote.category==="premium"){action.textContent="PURCHASE UNAVAILABLE";action.disabled=true;action.title="GC wallet purchases are not enabled until the secure wallet backend is verified.";}
+            else if(emote.category==="free"){action.textContent="CLAIM FREE";action.addEventListener("click",()=>claimFreeEmote(emote.id));}
+            else {action.textContent="NOT OWNED";action.disabled=true;}
+            body.append(title,desc,meta,action);card.append(preview,body);grid.append(card);
+        });
+    }
+    async function claimFreeEmote(id){
+        emoteStatus("Checking your Arena wins and XP...");
+        const {data,error}=await db.rpc("gx_emote_claim_earned",{p_emote_id:id});
+        if(error||data?.success===false){emoteStatus(error?callError(error):(data?.message||"You have not met the unlock requirements yet."),true);return;}
+        emoteStatus("Emote unlocked!");await loadEmoteMarket();
+    }
+    async function equipVictoryEmote(id){
+        const {data,error}=await db.rpc("gx_emote_equip_victory",{p_emote_id:id});
+        if(error||data?.success===false){emoteStatus(error?callError(error):(data?.message||"Could not equip this emote."),true);return;}
+        equippedVictoryEmoteId=id;emoteStatus("Victory emote equipped.");renderEmoteMarket();
+    }
+    async function renderLiveEmoteEvent(eventRow){
+        if(!eventRow||!room||eventRow.room_id!==room.id)return;
+        if(eventRow.user_id!==currentUser?.id && $("gxmMuteOtherEmotes")?.checked)return;
+        const [{data:emote},{data:player}]=await Promise.all([
+            db.from("gx_emotes").select("name,preview_url,preview_type").eq("id",eventRow.emote_id).maybeSingle(),
+            db.from("gx_arena_room_players").select("user_id").eq("room_id",room.id).eq("user_id",eventRow.user_id).maybeSingle()
+        ]);
+        if(!emote||!player)return;
+        const feed=$("gxmLiveEmoteFeed");if(!feed)return;
+        const toast=document.createElement("div");toast.className="gxm-live-emote-toast";
+        const name=document.createElement("strong");name.textContent=eventRow.user_id===currentUser?.id?"YOU":"PLAYER";
+        const emoteName=document.createElement("small");emoteName.textContent="✦ "+emote.name;
+        if(emote.preview_url){
+            const mediaUrl=emoteAssetUrl(emote.preview_url);
+            let media;
+            if(emote.preview_type==="video"||/\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl)){media=document.createElement("video");media.src=mediaUrl;media.muted=true;media.autoplay=true;media.loop=true;media.playsInline=true;}
+            else{media=document.createElement("img");media.src=mediaUrl;media.alt="";media.loading="lazy";}
+            media.className="gxm-live-emote-media";toast.append(media);
+        }
+        toast.append(name,emoteName);feed.append(toast);
+        while(feed.children.length>3)feed.firstElementChild.remove();
+        setTimeout(()=>toast.remove(),3000);
+    }
+    async function sendLiveEmote(){
+        if(!room||room.status!=="in_progress")return;
+        const now=Date.now(),remaining=8000-(now-lastEmoteSentAt);
+        if(remaining>0)return;
+        let emoteId=equippedVictoryEmoteId;
+        if(!emoteId){
+            const {data}=await db.from("gx_emote_inventory").select("emote_id,expires_at,ownership_type").eq("user_id",currentUser.id).limit(1).maybeSingle();
+            if(data && (data.ownership_type==="permanent"||!data.expires_at||new Date(data.expires_at)>new Date()))emoteId=data.emote_id;
+        }
+        if(!emoteId){status($("gxmMultiFeedback"),"Unlock or equip an emote from the Emote Market first.");return;}
+        const button=$("gxmLiveEmoteButton");if(button)button.disabled=true;
+        const {data,error}=await db.rpc("gx_arena_send_emote",{p_room_id:room.id,p_emote_id:emoteId});
+        if(error||data?.success===false){status($("gxmMultiFeedback"),error?callError(error):(data?.message||"Emote could not be sent."),true);if(button)button.disabled=false;return;}
+        lastEmoteSentAt=Date.now();
+        let seconds=8;const label=$("gxmLiveEmoteCooldown");if(label)label.textContent=seconds+"s";
+        if(liveEmoteCooldownTimer)clearInterval(liveEmoteCooldownTimer);
+        liveEmoteCooldownTimer=setInterval(()=>{seconds--;if(label)label.textContent=seconds>0?seconds+"s":"Ready";if(seconds<=0){clearInterval(liveEmoteCooldownTimer);if(button)button.disabled=false;}},1000);
+    }
+    async function renderMatchResults() {
+        if(!room)return;
+        const list=$("gxmResultsList");if(!list)return;
+        list.innerHTML='<p class="gxm-note">Loading final standings...</p>';
+        const {data,error}=await db.from("gx_arena_room_players").select("user_id,status,score,correct_answers,wrong_answers,final_position").eq("room_id",room.id).eq("participant_type","human").order("final_position",{ascending:true,nullsFirst:false});
+        if(error){list.innerHTML='<p class="gxm-feedback">Final standings could not be loaded. '+escape(callError(error))+'</p>';return;}
+        list.innerHTML="";
+        (data||[]).forEach((p,i)=>{
+            const row=document.createElement("div");row.className="gxm-result-row"+(Number(p.final_position)===1?" winner":"");
+            const left=document.createElement("div");const name=document.createElement("strong");name.textContent=Number(p.final_position)===1?"♛ WINNER":(p.user_id===currentUser?.id?"YOU":"PLAYER "+(i+1));
+            const stats=document.createElement("small");stats.textContent=Number(p.score||0)+" points · "+Number(p.correct_answers||0)+" correct · "+Number(p.wrong_answers||0)+" wrong";left.append(name,stats);
+            const rank=document.createElement("span");rank.className="gxm-result-rank";rank.textContent=p.final_position?"#"+p.final_position:"—";row.append(left,rank);list.append(row);
+        });
+        if(!data?.length)list.innerHTML='<p class="gxm-note">No final standings were returned.</p>';
+    }
+    async function handleMatchFinished(source="realtime"){
+        if(!room||matchEndHandled)return;
+        matchEndHandled=true;room.status="finished";
+        if(matchTimer)clearInterval(matchTimer);
+        $("gxmMultiOptions")?.querySelectorAll("button").forEach(b=>b.disabled=true);
+        if(emoteEventChannel){await db.removeChannel(emoteEventChannel);emoteEventChannel=null;}
+        // The final_position written by the database is the only winner authority.
+        const {data:players,error}=await db.from("gx_arena_room_players").select("user_id,final_position").eq("room_id",room.id).eq("participant_type","human").order("final_position",{ascending:true,nullsFirst:false});
+        const winner=!error?(players||[]).find(p=>Number(p.final_position)===1):null;
+        let victoryEmote=null;
+        if(winner){
+            const {data:equipment}=await db.from("gx_emote_equipment").select("victory_emote_id").eq("user_id",winner.user_id).maybeSingle();
+            if(equipment?.victory_emote_id){
+                const {data:owned}=await db.from("gx_emote_inventory").select("id,ownership_type,expires_at").eq("user_id",winner.user_id).eq("emote_id",equipment.victory_emote_id).maybeSingle();
+                const activeOwnership=owned&&(owned.ownership_type==="permanent"||!owned.expires_at||new Date(owned.expires_at)>new Date());
+                if(activeOwnership){
+                    const {data:emote}=await db.from("gx_emotes").select("name,asset_url").eq("id",equipment.victory_emote_id).eq("is_published",true).maybeSingle();
+                    if(emote?.asset_url)victoryEmote=emote;
+                }
+            }
+        }
+        if(victoryEmote){
+            const overlay=$("gxmVictoryOverlay"),stage=$("gxmVictoryStage");
+            overlay.hidden=false;
+            try{
+                const mod=await import("./emote-victory.js");
+                await Promise.race([
+                    mod.playVictoryCinematic({container:stage,assetUrl:emoteAssetUrl(victoryEmote.asset_url)}),
+                    new Promise(resolve=>setTimeout(resolve,10000))
+                ]);
+            }catch(e){console.warn("Victory emote skipped:",e);}
+            overlay.hidden=true;stage.replaceChildren();
+        }
+        showPanel("gxmMatchResults");
+        await renderMatchResults();
+    }
+    async function checkRoomFinished(){
+        if(!room||matchEndHandled)return;
+        const {data}=await db.from("gx_arena_rooms").select("status").eq("id",room.id).maybeSingle();
+        if(data?.status==="finished")handleMatchFinished("status-check");
+    }
+
+    async function leaveRoom(){if(roomChannel)await db.removeChannel(roomChannel);if(matchChannel)await db.removeChannel(matchChannel);if(emoteEventChannel)await db.removeChannel(emoteEventChannel);roomChannel=matchChannel=emoteEventChannel=null;if(matchTimer)clearInterval(matchTimer);if(liveEmoteCooldownTimer)clearInterval(liveEmoteCooldownTimer);room=null;roomPlayer=null;activeRoomQuestion=null;matchEndHandled=false;hasAnswered=false;$("gxmVictoryOverlay").hidden=true;$("gxmVictoryStage").replaceChildren();$("gxmLiveEmoteFeed").innerHTML="";showPanel("gxmHome");}
 
     $("gxmChooseSolo")?.addEventListener("click",async()=>{showPanel("gxmSoloSetup");try{await loadSubjects();}catch(_){}});
     $("gxmChooseMulti")?.addEventListener("click",async()=>{showPanel("gxmMultiSetup");try{await loadSubjects();}catch(e){status($("gxmMultiStatus"),callError(e),true);}});
@@ -1539,6 +1715,12 @@ if (chatForm && chatInput && chatMessages) {
     $("gxmCreateRoom")?.addEventListener("click",createRoom);$("gxmJoinRoom")?.addEventListener("click",joinRoom);$("gxmReady")?.addEventListener("click",toggleReady);$("gxmStartMatch")?.addEventListener("click",startMatch);$("gxmLeaveRoom")?.addEventListener("click",leaveRoom);
     $("gxmExit")?.addEventListener("click",()=>{if(room)leaveRoom();else{resetSolo();showPanel("gxmHome");}});
     $("gxmRoomCode")?.addEventListener("input",e=>{e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);});
+    $("gxmOpenEmotes")?.addEventListener("click",async()=>{showPanel("gxmEmoteMarket");await loadEmoteMarket();});
+    $("gxmEmoteBack")?.addEventListener("click",()=>showPanel("gxmHome"));
+    $("gxmEmoteTabs")?.addEventListener("click",e=>{const b=e.target.closest("[data-emote-tab]");if(!b)return;emoteTab=b.dataset.emoteTab;$("gxmEmoteTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("active",x===b));renderEmoteMarket();});
+    $("gxmLiveEmoteButton")?.addEventListener("click",sendLiveEmote);
+    const muteOtherEmotes=$("gxmMuteOtherEmotes");if(muteOtherEmotes){muteOtherEmotes.checked=localStorage.getItem("gxMuteOtherEmotes")==="1";muteOtherEmotes.addEventListener("change",()=>localStorage.setItem("gxMuteOtherEmotes",muteOtherEmotes.checked?"1":"0"));}
+    $("gxmResultsExit")?.addEventListener("click",leaveRoom);
     resetSolo();showPanel("gxmHome");
 })();
 

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GRADE X Emote Converter</title>
+
+<body style="background:#0b0320;color:#fff;font:16px system-ui;padding:20px">
+  <h2>Emote Converter</h2>
+  <p>Choose a Mixamo FBX file. It stays on your phone.</p>
+  <input type="file" id="file" accept=".fbx">
+  <p id="say"></p>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/fflate.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/curves/NURBSUtils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/curves/NURBSCurve.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/exporters/GLTFExporter.js"></script>
+  <script>
+    const say = text => { document.getElementById("say").textContent = text; };
+    document.getElementById("file").onchange = e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      say("Loading " + file.name + "… this can take a few minutes.");
+      const manager = new THREE.LoadingManager();
+      const url = URL.createObjectURL(file);
+      let model, failed = false;
+      manager.onError = () => { failed = true; };
+      // Export only after every texture has finished loading
+      manager.onLoad = () => setTimeout(convert, 500);
+      new THREE.FBXLoader(manager).load(url, result => { model = result; }, undefined,
+        error => say("Could not read the file: " + error.message));
+      
+      function convert() {
+        if (!model) return;
+        say("Shrinking…");
+        const clips = model.animations.filter(clip => clip.duration > 0);
+        new THREE.GLTFExporter().parse(model, glb => {
+          const out = new Blob([glb], { type: "model/gltf-binary" });
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(out);
+          link.download = file.name.replace(/\.fbx$/i, "").toLowerCase() + ".glb";
+          link.textContent = "Download " + link.download + " (" + (out.size / 1048576).toFixed(1) + " MB)";
+          link.style.color = "#b58cff";
+          say(failed ? "Done, but a texture failed to load." : "Done.");
+          document.getElementById("say").append(document.createElement("br"), link);
+        }, error => say("Could not convert: " + error.message), { binary: true, animations: clips, maxTextureSize: 512 });
+      }
+    };
+  </script>

@@ -682,6 +682,7 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
             <button type="button" class="gxm-mode-card" id="gxmChooseSolo"><span class="gxm-mode-tag">01 / SOLO</span><strong>Solo Practice</strong><small>Train with AI-generated questions and climb the 15-question ladder.</small><span class="gxm-mode-cta">START PRACTISING →</span></button>
             <button type="button" class="gxm-mode-card" id="gxmChooseMulti"><span class="gxm-mode-tag">02 / LIVE</span><strong>Multiplayer Arena</strong><small>Create a room or join a match with a room code.</small><span class="gxm-mode-cta">ENTER ARENA →</span></button>
           </div>
+          <div class="gxm-emote-home-actions"><button type="button" id="gxmOpenEmotes" class="gxm-emote-market-button">✦ EMOTE MARKET & INVENTORY</button></div>
         </div>
 
         <div id="gxmSoloSetup" hidden>
@@ -729,7 +730,29 @@ main { width: 100%; max-width: 470px; margin: 0 auto; }
           <div class="gxm-statusbar"><span class="gxm-pill" id="gxmRound">ROUND 01 / 15</span><span class="gxm-prize-now" id="gxmTimer">30s</span></div>
           <div class="gxm-panel"><div class="gxm-lobby-head"><h3 id="gxmMultiQuestion">Waiting for question...</h3><span class="gxm-pill" id="gxmAnswerCount">0 ANSWERED</span></div><div id="gxmMultiOptions" class="gxm-options"></div><p id="gxmMultiFeedback" class="gxm-feedback" role="status" aria-live="polite"></p></div>
           <div class="gxm-panel"><h3>LIVE SCOREBOARD</h3><div id="gxmScoreboard" class="gxm-player-list"></div></div>
+          <div class="gxm-live-emote-dock"><button type="button" id="gxmLiveEmoteButton">✦ EMOTE</button><span id="gxmLiveEmoteCooldown">Ready</span><label class="gxm-emote-mute"><input type="checkbox" id="gxmMuteOtherEmotes"> Hide other players' emotes</label><div id="gxmLiveEmoteFeed" aria-live="polite"></div></div>
         </div>
+
+        <div id="gxmEmoteMarket" hidden>
+          <div class="gxm-market-head"><button type="button" id="gxmEmoteBack" class="gxm-back">← ARENA</button><div><div class="gxm-kicker">GRADE X COSMETICS</div><h2>EMOTE MARKET</h2><p>Collect your signature victory moment.</p></div></div>
+          <div class="gxm-market-tabs" id="gxmEmoteTabs">
+            <button type="button" data-emote-tab="featured" class="active">Featured</button>
+            <button type="button" data-emote-tab="all">All Emotes</button>
+            <button type="button" data-emote-tab="free">Free</button>
+            <button type="button" data-emote-tab="premium">Premium</button>
+            <button type="button" data-emote-tab="limited">Limited-Time</button>
+            <button type="button" data-emote-tab="owned">Owned</button>
+          </div>
+          <p id="gxmEmoteStatus" class="gxm-feedback" role="status" aria-live="polite">Loading emotes...</p>
+          <div id="gxmEmoteGrid" class="gxm-emote-grid"></div>
+        </div>
+
+        <div id="gxmMatchResults" hidden>
+          <div class="gxm-results-head"><div class="gxm-kicker">MATCH COMPLETE</div><h2>ARENA RESULTS</h2><p>The final standings are confirmed by GRADE X.</p></div>
+          <div id="gxmResultsList" class="gxm-results-list"></div>
+          <button type="button" id="gxmResultsExit" class="gxm-start gxm-full">RETURN TO ARENA</button>
+        </div>
+        <div id="gxmVictoryOverlay" class="gxm-victory-overlay" hidden aria-label="Victory emote cinematic"><div id="gxmVictoryStage"></div></div>
       </div>
     </section>
 
